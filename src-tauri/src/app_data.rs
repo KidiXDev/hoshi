@@ -63,24 +63,31 @@ fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(windows)]
-fn encode(plain: &str) -> Result<Vec<u8>, String> {
-    Ok([PROTECTED_MAGIC, &dpapi(plain.as_bytes(), true)?].concat())
+pub(crate) fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+    Ok([PROTECTED_MAGIC, &dpapi(plain, true)?].concat())
 }
 
 #[cfg(not(windows))]
-fn encode(plain: &str) -> Result<Vec<u8>, String> {
-    Ok(legacy_xor(plain.as_bytes()))
+pub(crate) fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(legacy_xor(plain))
 }
 
-fn decode(data: &[u8]) -> Result<String, String> {
-    let plain = match data.strip_prefix(PROTECTED_MAGIC) {
+pub(crate) fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(match data.strip_prefix(PROTECTED_MAGIC) {
         #[cfg(windows)]
         Some(protected) => dpapi(protected, false)?,
         #[cfg(not(windows))]
         Some(_) => return Err("App data was encrypted on another platform".into()),
         None => legacy_xor(data),
-    };
-    String::from_utf8(plain).map_err(|e| e.to_string())
+    })
+}
+
+fn encode(plain: &str) -> Result<Vec<u8>, String> {
+    protect(plain.as_bytes())
+}
+
+fn decode(data: &[u8]) -> Result<String, String> {
+    String::from_utf8(unprotect(data)?).map_err(|e| e.to_string())
 }
 
 fn app_data_path(app_handle: &AppHandle, name: &str) -> Result<PathBuf, String> {

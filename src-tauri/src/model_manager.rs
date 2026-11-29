@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::civitai;
 use crate::comfy_paths::{clean_path, comfy_root, directory_argument};
-use crate::image_gallery::encode_jpeg_thumbnail;
+use crate::image_gallery::{encode_jpeg_thumbnail, read_sealed_thumbnail, write_sealed_thumbnail};
 
 /// v1 → v2 added `CivitaiSummary.verified` (migrated in `load_disk_index`).
 const INDEX_VERSION: u32 = 2;
@@ -74,6 +74,7 @@ const HASH_PIPELINE_DEPTH: usize = 3;
 const MAX_SUGGESTED_WORDS: usize = 24;
 const SYNC_SPACING: Duration = Duration::from_millis(250);
 const MAX_CONCURRENT_THUMBNAILS: usize = 4;
+const THUMBNAIL_VERSION: &str = "v2";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -287,8 +288,9 @@ fn lock_error<T>(_: T) -> String {
 impl ModelIndex {
     pub fn configure(&self, config_dir: PathBuf) -> Result<(), String> {
         fs::create_dir_all(config_dir.join("models")).map_err(|error| error.to_string())?;
-        fs::create_dir_all(config_dir.join(".cache").join("models"))
-            .map_err(|error| error.to_string())?;
+        let thumbnail_dir = config_dir.join(".cache").join("models");
+        fs::create_dir_all(&thumbnail_dir).map_err(|error| error.to_string())?;
+        std::thread::spawn(move || remove_plain_thumbnails(&thumbnail_dir));
         *self.config_dir.write().map_err(lock_error)? = Some(config_dir);
         Ok(())
     }
@@ -576,7 +578,7 @@ impl ModelIndex {
             let cache_dir = self.thumbnail_dir()?;
             fs::create_dir_all(&cache_dir).ok()?;
             let cached = cache_dir.join(thumbnail_name(id, &preview));
-            if let Ok(bytes) = fs::read(&cached) {
+            if let Some(bytes) = read_sealed_thumbnail(&cached) {
                 return Some((bytes, "image/jpeg"));
             }
             let (lock, ready) = &*self.thumbnails_in_flight;
@@ -586,12 +588,12 @@ impl ModelIndex {
                     .wait_while(in_flight, |items| items.contains(id))
                     .ok()?;
                 drop(in_flight);
-                return fs::read(cached).ok().map(|bytes| (bytes, "image/jpeg"));
+                return read_sealed_thumbnail(&cached).map(|bytes| (bytes, "image/jpeg"));
             }
             drop(in_flight);
             let result = self.with_encode_slot(|| {
                 let bytes = encode_jpeg_thumbnail(&preview, 400, 82)?;
-                fs::write(&cached, &bytes).ok()?;
+                write_sealed_thumbnail(&cached, &bytes)?;
                 Some((bytes, "image/jpeg"))
             });
             if let Ok(mut items) = lock.lock() {
@@ -630,7 +632,7 @@ impl ModelIndex {
         let Some(dir) = self.thumbnail_dir() else {
             return;
         };
-        let prefix = format!("v1-{id}-");
+        let prefix = format!("{THUMBNAIL_VERSION}-{id}-");
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 if entry.file_name().to_string_lossy().starts_with(&prefix) {
@@ -651,9 +653,20 @@ fn file_modified_ms(path: &Path) -> Option<u64> {
 
 fn thumbnail_name(id: &str, preview: &Path) -> String {
     format!(
-        "v1-{id}-{}.jpg",
+        "{THUMBNAIL_VERSION}-{id}-{}.bin",
         file_modified_ms(preview).unwrap_or_default()
     )
+}
+
+fn remove_plain_thumbnails(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".jpg") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Throttled progress events (50 ms) so large libraries do not flood the UI.

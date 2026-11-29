@@ -15,7 +15,8 @@ use crate::comfy_paths::{base_directory, clean_path, directory_argument, output_
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 const MAX_PNG_CHUNK_SIZE: u32 = 32 * 1024 * 1024;
-const THUMBNAIL_PREFIX: &str = "v4-";
+const THUMBNAIL_PREFIX: &str = "v5-";
+const THUMBNAIL_EXTENSION: &str = ".bin";
 
 fn stable_id(path: &Path, modified_ms: u64) -> String {
     let mut hasher = Sha256::new();
@@ -104,7 +105,10 @@ impl GalleryFiles {
     }
 
     fn thumbnail_path(&self, id: &str) -> Option<PathBuf> {
-        Some(self.cache_dir()?.join(format!("{THUMBNAIL_PREFIX}{id}.jpg")))
+        Some(
+            self.cache_dir()?
+                .join(format!("{THUMBNAIL_PREFIX}{id}{THUMBNAIL_EXTENSION}")),
+        )
     }
 
     fn path_for(&self, id: &str) -> Option<PathBuf> {
@@ -132,7 +136,7 @@ impl GalleryFiles {
         if thumbnail {
             let cached = self.thumbnail_path(id)?;
             fs::create_dir_all(cached.parent()?).ok()?;
-            if let Ok(bytes) = fs::read(&cached) {
+            if let Some(bytes) = read_sealed_thumbnail(&cached) {
                 return Some((bytes, "image/jpeg"));
             }
 
@@ -143,13 +147,13 @@ impl GalleryFiles {
                     .wait_while(in_flight, |items| items.contains(id))
                     .ok()?;
                 drop(in_flight);
-                return fs::read(cached).ok().map(|bytes| (bytes, "image/jpeg"));
+                return read_sealed_thumbnail(&cached).map(|bytes| (bytes, "image/jpeg"));
             }
             drop(in_flight);
 
             let result = (|| {
                 let bytes = encode_jpeg_thumbnail(&path, 400, 82)?;
-                fs::write(&cached, &bytes).ok()?;
+                write_sealed_thumbnail(&cached, &bytes)?;
                 Some((bytes, "image/jpeg"))
             })();
 
@@ -210,9 +214,9 @@ impl GalleryFiles {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let keep = name
                 .strip_prefix(THUMBNAIL_PREFIX)
-                .and_then(|rest| rest.strip_suffix(".jpg"))
+                .and_then(|rest| rest.strip_suffix(THUMBNAIL_EXTENSION))
                 .is_some_and(|id| referenced.contains(id));
-            if name.ends_with(".jpg") && !keep {
+            if (name.ends_with(".jpg") || name.ends_with(THUMBNAIL_EXTENSION)) && !keep {
                 let _ = fs::remove_file(path);
             }
         }
@@ -224,7 +228,7 @@ impl GalleryFiles {
         for entry in entries.into_iter().flatten().flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with(THUMBNAIL_PREFIX) && name.ends_with(".jpg") {
+            if name.starts_with(THUMBNAIL_PREFIX) && name.ends_with(THUMBNAIL_EXTENSION) {
                 stats.thumbnails += 1;
             }
             stats.total_size_bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
@@ -363,6 +367,15 @@ pub(crate) fn encode_jpeg_thumbnail(path: &Path, max: u32, quality: u8) -> Optio
         .encode_image(&thumbnail)
         .ok()?;
     Some(bytes)
+}
+
+// Sealed thumbnail cache files
+pub(crate) fn read_sealed_thumbnail(path: &Path) -> Option<Vec<u8>> {
+    crate::app_data::unprotect(&fs::read(path).ok()?).ok()
+}
+
+pub(crate) fn write_sealed_thumbnail(path: &Path, bytes: &[u8]) -> Option<()> {
+    fs::write(path, crate::app_data::protect(bytes).ok()?).ok()
 }
 
 fn history_image_path(root: &Path, subfolder: &str, filename: &str) -> Option<PathBuf> {
@@ -1026,11 +1039,13 @@ mod tests {
         fs::write(files.thumbnail_path(&id).unwrap(), b"kept").unwrap();
         fs::write(files.thumbnail_path("orphan").unwrap(), b"stale").unwrap();
         fs::write(cache.join("v3-old.jpg"), b"legacy").unwrap();
+        fs::write(cache.join(format!("v4-{id}.jpg")), b"plain").unwrap();
         let second = scan_output_images(output.clone(), &files).unwrap();
         assert_eq!(second[0].local_id, id);
         assert!(files.thumbnail_path(&id).unwrap().is_file());
         assert!(!files.thumbnail_path("orphan").unwrap().exists());
         assert!(!cache.join("v3-old.jpg").exists());
+        assert!(!cache.join(format!("v4-{id}.jpg")).exists());
         assert!(index_path(&output, &files).unwrap().is_file());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1076,6 +1091,9 @@ mod tests {
         let thumbnail = image::load_from_memory(&bytes).unwrap();
         assert_eq!(content_type, "image/jpeg");
         assert!(thumbnail.width() <= 400 && thumbnail.height() <= 400);
+        let on_disk = fs::read(files.thumbnail_path(&id).unwrap()).unwrap();
+        assert!(image::load_from_memory(&on_disk).is_err());
+        assert_eq!(files.read(&id, true).unwrap().0, bytes);
 
         let _ = fs::remove_file(source);
         let _ = fs::remove_file(files.thumbnail_path(&id).unwrap());
