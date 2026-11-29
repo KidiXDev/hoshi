@@ -1,29 +1,70 @@
 import { BRAND_NAME, REPO_URL } from '@/lib/brand';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
+import { isTauri } from '@tauri-apps/api/core';
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { generateText } from 'ai';
-import type { AiConfig, OpenRouterModel } from '../types/ai';
+import { CHAT_TITLE_SYSTEM_PROMPT } from '../data/aiPrompts';
+import type {
+  AiConfig,
+  AiProfile,
+  AiProviderKind,
+  AiReasoningEffort,
+  AiTask,
+  OpenRouterModel
+} from '../types/ai';
 import type { WorkflowProfile } from '../types/workflow';
-import { http } from './httpClient';
+
+export const AI_PROVIDERS: Array<{ value: AiProviderKind; label: string }> = [
+  { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'openai-compatible', label: 'OpenAI Compatible' }
+];
+
+export const DEFAULT_COMPATIBLE_BASE_URL = 'http://localhost:1234/v1';
+
+export const REASONING_EFFORTS: AiReasoningEffort[] = [
+  'default',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh'
+];
+
+export const DEFAULT_AI_PROFILE: AiProfile = {
+  id: 'default',
+  name: 'OpenRouter',
+  provider: 'openrouter',
+  apiKey: '',
+  baseUrl: '',
+  selectedModel: 'deepseek/deepseek-v4-flash-vision-exp',
+  temperature: 0.7,
+  topP: null,
+  contextTokenLimit: 32768,
+  maxOutputTokens: 4096,
+  reasoningEffort: 'default',
+  providerOverride: '',
+  allowProviderFallbacks: true,
+  visionSupport: false,
+  customHeaders: ''
+};
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
-  apiKey: '',
-  selectedModel: 'deepseek/deepseek-v4-flash-vision-exp',
-  titleModel: '',
+  profiles: [DEFAULT_AI_PROFILE],
+  activeProfileId: DEFAULT_AI_PROFILE.id,
+  overrides: {
+    title: { profileId: '', model: '' },
+    enhancer: { profileId: '', model: '' }
+  },
+  maxToolSteps: 8,
   customSystemPrompt: '',
   enhancerSystemPrompt: '',
   mossCustomSystemPrompt: '',
   mossEnhancerSystemPrompt: '',
   enhancerUsesAssistantInstruction: false,
-  autoApply: false,
-  temperature: 0.7,
-  contextTokenLimit: 32768,
-  maxOutputTokens: 4096,
-  reasoningEffort: 'default',
-  providerOverride: '',
-  allowProviderFallbacks: true
+  autoApply: false
 };
-
-import { CHAT_TITLE_SYSTEM_PROMPT } from '../data/aiPrompts';
 
 type InstructionKey = Extract<
   keyof AiConfig,
@@ -58,6 +99,138 @@ export function profileInstructions(
     enhancer: config.enhancerUsesAssistantInstruction
       ? assistant
       : (config[keys.enhancer] ?? '')
+  };
+}
+
+// Profiles and migration
+function pickKnown<T extends object>(defaults: T, source: object): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(source).filter(
+      ([key, value]) => key in defaults && value !== undefined
+    )
+  ) as Partial<T>;
+}
+
+export function createAiProfile(
+  provider: AiProviderKind,
+  base: Partial<AiProfile> = {}
+): AiProfile {
+  const isOpenRouter = provider === 'openrouter';
+  return {
+    ...DEFAULT_AI_PROFILE,
+    selectedModel: isOpenRouter ? DEFAULT_AI_PROFILE.selectedModel : '',
+    baseUrl: isOpenRouter ? '' : DEFAULT_COMPATIBLE_BASE_URL,
+    ...base,
+    id: crypto.randomUUID(),
+    name: base.name ?? (isOpenRouter ? 'OpenRouter' : 'OpenAI Compatible'),
+    provider
+  };
+}
+
+export function normalizeAiConfig(saved?: object | null): AiConfig {
+  const source = (saved ?? {}) as Partial<AiConfig> & { titleModel?: string };
+  const profiles =
+    Array.isArray(source.profiles) && source.profiles.length > 0
+      ? source.profiles.map((profile) => ({
+          ...DEFAULT_AI_PROFILE,
+          ...pickKnown(DEFAULT_AI_PROFILE, profile)
+        }))
+      : [{ ...DEFAULT_AI_PROFILE, ...pickKnown(DEFAULT_AI_PROFILE, source) }];
+  return {
+    ...DEFAULT_AI_CONFIG,
+    ...pickKnown(DEFAULT_AI_CONFIG, source),
+    profiles,
+    activeProfileId: profiles.some((p) => p.id === source.activeProfileId)
+      ? (source.activeProfileId as string)
+      : profiles[0].id,
+    overrides: {
+      title: {
+        profileId: '',
+        model: source.titleModel ?? '',
+        ...source.overrides?.title
+      },
+      enhancer: { profileId: '', model: '', ...source.overrides?.enhancer }
+    }
+  };
+}
+
+export function findProfile(config: AiConfig, id?: string): AiProfile {
+  return (
+    config.profiles.find((profile) => profile.id === id) ??
+    config.profiles.find((profile) => profile.id === config.activeProfileId) ??
+    config.profiles[0]
+  );
+}
+
+export function resolveTask(config: AiConfig, task: AiTask) {
+  const override = config.overrides[task];
+  const profile = findProfile(config, override.profileId);
+  return { profile, modelId: override.model.trim() || profile.selectedModel };
+}
+
+export function isProfileConfigured(profile: AiProfile): boolean {
+  return profile.provider === 'openrouter'
+    ? !!profile.apiKey.trim()
+    : !!profile.baseUrl.trim();
+}
+
+export function missingConfigMessage(profile: AiProfile): string {
+  return profile.provider === 'openrouter'
+    ? `Add an OpenRouter API key to the "${profile.name}" AI profile in Settings.`
+    : `Add a base URL to the "${profile.name}" AI profile in Settings.`;
+}
+
+export function parseCustomHeaders(text: string): Record<string, string> {
+  return Object.fromEntries(
+    text
+      .split('\n')
+      .map((line) => line.split(/:(.*)/su).map((part) => part.trim()))
+      .filter(([name, value]) => name && value)
+  );
+}
+
+function profileBaseUrl(profile: AiProfile): string {
+  return profile.baseUrl.trim().replace(/\/+$/u, '');
+}
+
+const nativeFetch: typeof fetch = (input, init) => {
+  const headers = new Headers(init?.headers);
+  headers.set('Origin', '');
+  return tauriFetch(input, { ...init, headers });
+};
+
+function providerFetch(profile: AiProfile): typeof fetch | undefined {
+  return profile.provider === 'openai-compatible' && isTauri()
+    ? nativeFetch
+    : undefined;
+}
+
+async function getJson<T>(profile: AiProfile, url: string): Promise<T> {
+  const response = await (providerFetch(profile) ?? fetch)(url, {
+    headers: requestHeaders(profile)
+  });
+  const body = await response.text();
+  if (!response.ok) {
+    throw new Error(
+      `${response.status} ${response.statusText} ${body}`.trim().slice(0, 300)
+    );
+  }
+  return JSON.parse(body) as T;
+}
+
+function requestHeaders(profile: AiProfile): Record<string, string> {
+  const key = profile.apiKey.trim();
+  return {
+    ...parseCustomHeaders(profile.customHeaders),
+    ...(key ? { Authorization: `Bearer ${key}` } : {})
+  };
+}
+
+export function samplingOptions(profile: AiProfile) {
+  return {
+    temperature: profile.temperature,
+    topP: profile.topP ?? undefined,
+    maxOutputTokens: profile.maxOutputTokens
   };
 }
 
@@ -148,114 +321,141 @@ export const POPULAR_MODELS: OpenRouterModel[] = [
   }
 ];
 
-function stripAuthorPrefix(model: OpenRouterModel): OpenRouterModel {
-  return { ...model, name: model.name.replace(/^[^:]+:\s*/u, '') };
+function normalizeModel(
+  model: OpenRouterModel & { max_model_len?: number },
+  provider: AiProviderKind
+): OpenRouterModel {
+  const name = model.name || model.id;
+  return {
+    ...model,
+    name: provider === 'openrouter' ? name.replace(/^[^:]+:\s*/u, '') : name,
+    context_length: model.context_length ?? model.max_model_len
+  };
 }
 
-let cachedModels: OpenRouterModel[] | null = null;
-let lastFetchTime = 0;
+const modelCache = new Map<
+  string,
+  { models: OpenRouterModel[]; fetchedAt: number }
+>();
 const CACHE_TTL_MS = 1000 * 60 * 30;
 
+function modelsEndpoint(profile: AiProfile): string {
+  return profile.provider === 'openrouter'
+    ? 'https://openrouter.ai/api/v1/models'
+    : `${profileBaseUrl(profile)}/models`;
+}
+
+async function requestModels(profile: AiProfile): Promise<OpenRouterModel[]> {
+  const json = await getJson<{ data?: OpenRouterModel[] }>(
+    profile,
+    modelsEndpoint(profile)
+  );
+  return Array.isArray(json.data)
+    ? json.data.map((model) => normalizeModel(model, profile.provider))
+    : [];
+}
+
 export async function fetchAvailableModels(
-  apiKey?: string,
+  profile: AiProfile,
   forceRefresh = false
 ): Promise<OpenRouterModel[]> {
-  const now = Date.now();
-  if (
-    !forceRefresh &&
-    cachedModels &&
-    cachedModels.length > 0 &&
-    now - lastFetchTime < CACHE_TTL_MS
-  ) {
-    return cachedModels;
+  const fallback = profile.provider === 'openrouter' ? POPULAR_MODELS : [];
+  if (profile.provider !== 'openrouter' && !isProfileConfigured(profile))
+    return fallback;
+  const cacheKey = `${modelsEndpoint(profile)}|${profile.apiKey.trim()}`;
+  const cached = modelCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return cached.models;
   }
 
   try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json'
-    };
-    if (apiKey?.trim()) {
-      headers.Authorization = `Bearer ${apiKey.trim()}`;
-    }
-
-    const json = await http.get<{ data?: OpenRouterModel[] }>(
-      'https://openrouter.ai/api/v1/models',
-      { headers }
-    );
-    if (Array.isArray(json.data) && json.data.length > 0) {
-      cachedModels = json.data.map(stripAuthorPrefix);
-      lastFetchTime = now;
-      return cachedModels;
+    const models = await requestModels(profile);
+    if (models.length > 0) {
+      modelCache.set(cacheKey, { models, fetchedAt: Date.now() });
+      return models;
     }
   } catch (error) {
-    console.warn('Error fetching OpenRouter models:', error);
+    console.warn(`Error fetching models for ${profile.name}:`, error);
   }
 
-  return cachedModels ?? POPULAR_MODELS;
+  return cached?.models ?? fallback;
 }
 
-export function getOpenRouterProvider(apiKey: string) {
-  return createOpenRouter({
-    apiKey: apiKey.trim(),
-    headers: {
-      'HTTP-Referer': REPO_URL,
-      'X-Title': BRAND_NAME
-    }
-  });
+export async function testProfileConnection(profile: AiProfile) {
+  if (profile.provider === 'openai-compatible') {
+    const models = await requestModels(profile);
+    return `Connected, ${models.length.toLocaleString()} models available`;
+  }
+  const json = await getJson<{ data?: { label?: string } }>(
+    profile,
+    'https://openrouter.ai/api/v1/auth/key'
+  );
+  return `Connected (${json.data?.label || 'key is valid'})`;
 }
 
 export function supportsReasoning(model?: OpenRouterModel): boolean {
   return model?.supported_parameters?.includes('reasoning') ?? false;
 }
 
-export function getOpenRouterModel(config: AiConfig, model?: OpenRouterModel) {
-  const provider = getOpenRouterProvider(config.apiKey);
+export function getLanguageModel(
+  profile: AiProfile,
+  modelId = profile.selectedModel,
+  modelInfo?: OpenRouterModel,
+  useReasoning = true
+) {
+  const effort =
+    useReasoning &&
+    profile.reasoningEffort !== 'default' &&
+    REASONING_EFFORTS.includes(profile.reasoningEffort)
+      ? profile.reasoningEffort
+      : undefined;
+  const headers = parseCustomHeaders(profile.customHeaders);
+
+  if (profile.provider === 'openai-compatible') {
+    return createOpenAICompatible({
+      name: 'custom',
+      baseURL: profileBaseUrl(profile),
+      apiKey: profile.apiKey.trim() || undefined,
+      headers,
+      fetch: providerFetch(profile),
+      includeUsage: true,
+      transformRequestBody: effort
+        ? (body) => ({ ...body, reasoning_effort: effort })
+        : undefined
+    })(modelId);
+  }
+
   const settings: Record<string, unknown> = {};
-  if (
-    model?.id === config.selectedModel &&
-    supportsReasoning(model) &&
-    config.reasoningEffort &&
-    ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(
-      config.reasoningEffort
-    )
-  ) {
-    settings.reasoning = { effort: config.reasoningEffort };
+  if (effort && modelInfo?.id === modelId && supportsReasoning(modelInfo)) {
+    settings.reasoning = { effort };
   }
 
-  if (config.providerOverride?.trim()) {
-    const order = config.providerOverride
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-
-    if (order.length > 0) {
-      settings.provider = {
-        order,
-        allow_fallbacks: config.allowProviderFallbacks ?? true
-      };
-    }
+  const order = profile.providerOverride
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (order.length > 0) {
+    settings.provider = {
+      order,
+      allow_fallbacks: profile.allowProviderFallbacks
+    };
   }
 
-  return provider(config.selectedModel, settings);
+  return createOpenRouter({
+    apiKey: profile.apiKey.trim(),
+    headers: { 'HTTP-Referer': REPO_URL, 'X-Title': BRAND_NAME, ...headers }
+  })(modelId, settings);
 }
 
-/**
- * Generates a short chat title from the first user message using the configured
- * title model (falls back to the default chat model). Returns '' on empty output.
- */
 export async function generateChatTitle(
   config: AiConfig,
   firstMessage: string
 ): Promise<string> {
-  const titleModel = config.titleModel?.trim();
-  const titleConfig = titleModel
-    ? { ...config, selectedModel: titleModel }
-    : config;
+  const { profile, modelId } = resolveTask(config, 'title');
   const { text } = await generateText({
-    model: getOpenRouterModel(titleConfig),
+    model: getLanguageModel(profile, modelId, undefined, false),
     system: CHAT_TITLE_SYSTEM_PROMPT,
     prompt: firstMessage.slice(0, 2000),
-    // Reasoning models burn the whole budget thinking and return '' at 32 tokens.
     maxOutputTokens: 256,
     temperature: 0.3,
     providerOptions: {

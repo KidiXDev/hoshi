@@ -58,6 +58,7 @@ import { useWorkflowStore } from '../../stores/workflowStore';
 import type { ChatMessage, ChatMessageAttachment } from '../../types/ai';
 import { supportsVision } from '@/utils/aiMentions';
 import AiModelSelector from '@/components/common/AiModelSelector.vue';
+import AiProfileSelector from '@/components/common/AiProfileSelector.vue';
 import AiReasoningSelector from '@/components/common/AiReasoningSelector.vue';
 import { useOverlayLayer } from '@/composables/useOverlayLayer';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
@@ -228,7 +229,7 @@ async function saveMessageEdit(messageId: string) {
 
 function handleModelChange(modelId: unknown) {
   if (typeof modelId === 'string') {
-    aiStore.config.selectedModel = modelId;
+    aiStore.activeProfile.selectedModel = modelId;
     void aiStore.saveConfig();
   }
 }
@@ -707,16 +708,21 @@ function navigateToSettings() {
       <template v-else>
         <!-- Api Key Banner if not set -->
         <div
-          v-if="!aiStore.hasApiKey"
+          v-if="!aiStore.isConfigured"
           class="m-3 flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs"
         >
           <div class="flex items-center gap-2 font-semibold text-amber-500">
             <Zap class="h-4 w-4" />
-            <span>OpenRouter API Key Required</span>
+            <span>AI Provider Setup Required</span>
           </div>
           <p class="text-muted-foreground">
-            Configure your OpenRouter API key to enable prompt generation, AI
-            vision analysis, and agentic studio control.
+            {{
+              aiStore.activeProfile.provider === 'openrouter'
+                ? `Add an OpenRouter API key to the "${aiStore.activeProfile.name}" profile`
+                : `Add a base URL to the "${aiStore.activeProfile.name}" profile`
+            }}
+            to enable prompt generation, AI vision analysis, and agentic studio
+            control.
           </p>
           <Button
             size="sm"
@@ -848,7 +854,7 @@ function navigateToSettings() {
                       <Button
                         size="sm"
                         :disabled="
-                          !editingMessageText.trim() || !aiStore.hasApiKey
+                          !editingMessageText.trim() || !aiStore.isConfigured
                         "
                         @click="saveMessageEdit(msg.id)"
                       >
@@ -1016,11 +1022,18 @@ function navigateToSettings() {
                 class="flex min-w-0 flex-wrap items-center justify-end gap-1.5"
               >
                 <!-- Model Selector -->
+                <AiProfileSelector
+                  v-if="aiStore.config.profiles.length > 1"
+                  compact
+                  :disabled="aiStore.isGenerating"
+                  :model-value="aiStore.activeProfile.id"
+                  @update:model-value="aiStore.setActiveProfile"
+                />
                 <AiReasoningSelector compact :disabled="aiStore.isGenerating" />
                 <AiModelSelector
                   compact
                   :disabled="aiStore.isGenerating"
-                  :model-value="aiStore.config.selectedModel"
+                  :model-value="aiStore.activeProfile.selectedModel"
                   class="max-w-36 sm:max-w-48"
                   @change="handleModelChange"
                 />

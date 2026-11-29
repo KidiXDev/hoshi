@@ -9,34 +9,35 @@ import {
 } from '@/components/ui/select';
 import { Brain } from '@lucide/vue';
 import { Field, FieldLabel } from '@/components/ui/field';
-import { supportsReasoning } from '@/services/aiService';
+import { REASONING_EFFORTS } from '@/services/aiService';
 import { useAiStore } from '@/stores/aiStore';
 import { useOverlayLayer } from '@/composables/useOverlayLayer';
-import { shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 
-defineProps<{ disabled?: boolean; compact?: boolean }>();
+const props = defineProps<{
+  disabled?: boolean;
+  compact?: boolean;
+  profileId?: string;
+  modelId?: string;
+}>();
 const aiStore = useAiStore();
 const menuOpen = shallowRef(false);
 const { style: overlayStyle } = useOverlayLayer(menuOpen);
-const efforts = [
-  'default',
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh'
-] as const;
+const profile = computed(
+  () =>
+    aiStore.config.profiles.find((p) => p.id === props.profileId) ??
+    aiStore.activeProfile
+);
 </script>
 
 <template>
   <Field
-    v-if="supportsReasoning(aiStore.selectedModelInfo)"
+    v-if="aiStore.canReason(profile, modelId)"
     :class="compact ? 'w-auto shrink-0' : 'gap-1.5'"
   >
     <FieldLabel v-if="!compact" class="text-xs">Reasoning Effort</FieldLabel>
     <Select
-      v-model="aiStore.config.reasoningEffort"
+      v-model="profile.reasoningEffort"
       v-model:open="menuOpen"
       :disabled="disabled"
       @update:model-value="aiStore.saveConfig()"
@@ -67,7 +68,7 @@ const efforts = [
       <SelectContent class="z-50" :style="overlayStyle">
         <SelectGroup class="max-h-40 overflow-y-auto">
           <SelectItem
-            v-for="effort in efforts"
+            v-for="effort in REASONING_EFFORTS"
             :key="effort"
             :value="effort"
             class="text-xs"

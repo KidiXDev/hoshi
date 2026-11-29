@@ -104,7 +104,7 @@ const userTurns = (messages: { role: string; content: unknown }[]) =>
 async function readyStore() {
   const store = useAiStore();
   await vi.waitUntil(() => store.isLoaded);
-  store.config.apiKey = 'test-only';
+  store.activeProfile.apiKey = 'test-only';
   return store;
 }
 
@@ -278,8 +278,8 @@ describe('useAiStore.sendMessage', () => {
     await store.sendMessage('Hello');
 
     const call = lastStreamCall();
-    expect(call.temperature).toBe(store.config.temperature);
-    expect(call.maxOutputTokens).toBe(store.config.maxOutputTokens);
+    expect(call.temperature).toBe(store.activeProfile.temperature);
+    expect(call.maxOutputTokens).toBe(store.activeProfile.maxOutputTokens);
     expect(call.system).not.toMatch(
       /inspect_current_prompt|search_animadex|retrieve_animadex_tag_by_id/u
     );
@@ -466,7 +466,7 @@ describe('useAiStore.sendMessage', () => {
     store.createSession('Context budget');
     await store.sendMessage('Old context');
 
-    store.config.contextTokenLimit = 1;
+    store.activeProfile.contextTokenLimit = 1;
     await store.sendMessage('Newest message');
 
     expect(userTurns(lastStreamCall().messages)).toEqual(['Newest message']);
@@ -524,5 +524,59 @@ describe('useAiStore message editing', () => {
     store.deleteMessage(latestReply(store).id);
 
     expect(latestReply(store).content).toBe('Keep this turn');
+  });
+});
+
+describe('useAiStore profiles', () => {
+  it('clears task overrides that point at a removed profile', async () => {
+    const store = await readyStore();
+    const local = store.addProfile('openai-compatible');
+    store.config.overrides.title = { profileId: local.id, model: 'qwen3' };
+
+    store.removeProfile(local.id);
+
+    expect(store.config.profiles.map((p) => p.id)).not.toContain(local.id);
+    expect(store.config.overrides.title).toEqual({ profileId: '', model: '' });
+    expect(store.activeProfile.id).toBe(store.config.profiles[0].id);
+  });
+
+  it('keeps the last profile', async () => {
+    const store = await readyStore();
+
+    store.removeProfile(store.activeProfile.id);
+
+    expect(store.config.profiles).toHaveLength(1);
+  });
+
+  it('changes the active profile model when a task has no override', async () => {
+    const store = await readyStore();
+
+    store.setTaskModel('enhancer', 'openai/gpt-4o');
+
+    expect(store.activeProfile.selectedModel).toBe('openai/gpt-4o');
+    expect(store.config.overrides.enhancer.model).toBe('');
+  });
+
+  it('changes only the override model when a task is overridden', async () => {
+    const store = await readyStore();
+    const before = store.activeProfile.selectedModel;
+    store.config.overrides.enhancer.model = 'openai/gpt-4o';
+
+    store.setTaskModel('enhancer', 'openai/gpt-4o-mini');
+
+    expect(store.config.overrides.enhancer.model).toBe('openai/gpt-4o-mini');
+    expect(store.activeProfile.selectedModel).toBe(before);
+  });
+
+  it('reports vision from the profile switch on OpenAI compatible models', async () => {
+    const store = await readyStore();
+    const local = store.addProfile('openai-compatible', {
+      selectedModel: 'llava',
+      visionSupport: true
+    });
+
+    expect(store.modelInfoFor(local)?.architecture?.input_modalities).toContain(
+      'image'
+    );
   });
 });

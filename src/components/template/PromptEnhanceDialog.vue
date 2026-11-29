@@ -33,8 +33,11 @@ import {
 } from '../../data/aiPrompts';
 import {
   cutOffMessage,
-  getOpenRouterModel,
-  profileInstructions
+  getLanguageModel,
+  isProfileConfigured,
+  missingConfigMessage,
+  profileInstructions,
+  samplingOptions
 } from '../../services/aiService';
 import { useAiStore } from '../../stores/aiStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
@@ -118,6 +121,7 @@ watch(
   }
 );
 
+const enhancer = computed(() => aiStore.taskTarget('enhancer'));
 const isCustomMode = computed(() => selectedStyle.value === 'custom');
 const canRun = computed(
   () =>
@@ -142,9 +146,9 @@ onBeforeUnmount(stopEnhancement);
 
 async function runEnhance() {
   if (!canRun.value) return;
-  if (!aiStore.hasApiKey) {
-    errorMsg.value =
-      'Please configure your OpenRouter API Key in Settings or the AI Drawer first.';
+  const { profile, modelId, modelInfo } = enhancer.value;
+  if (!isProfileConfigured(profile)) {
+    errorMsg.value = missingConfigMessage(profile);
     return;
   }
 
@@ -182,18 +186,15 @@ async function runEnhance() {
   );
 
   try {
-    const model = getOpenRouterModel(aiStore.config, aiStore.selectedModelInfo);
-
     const result = streamText({
-      model,
+      model: getLanguageModel(profile, modelId, modelInfo),
       system: buildEnhancerSystemPrompt(
         profileInstructions(aiStore.config, workflowStore.profile).enhancer,
         workflowStore.profile,
         buildPromptStudioContext(workflowStore)
       ),
       prompt: userPrompt,
-      temperature: aiStore.config.temperature,
-      maxOutputTokens: aiStore.config.maxOutputTokens,
+      ...samplingOptions(profile),
       abortSignal: controller.signal,
       onError: ({ error }) => {
         if (controller.signal.aborted) return;
@@ -208,7 +209,7 @@ async function runEnhance() {
     const finishReason = await result.finishReason;
     if (controller.signal.aborted) return;
     if (finishReason === 'length') {
-      errorMsg.value = cutOffMessage(aiStore.config.maxOutputTokens);
+      errorMsg.value = cutOffMessage(profile.maxOutputTokens);
     }
   } catch (err: unknown) {
     if (controller.signal.aborted) return;
@@ -550,8 +551,19 @@ async function copyEnhanced() {
         class="border-border bg-muted/40 flex shrink-0 items-center justify-between gap-3 border-t px-4 py-2.5"
       >
         <div class="flex min-w-0 items-center gap-1.5">
-          <AiModelSelector compact />
-          <AiReasoningSelector compact :disabled="isStreaming" />
+          <AiModelSelector
+            compact
+            :disabled="isStreaming"
+            :profile-id="enhancer.profile.id"
+            :model-value="enhancer.modelId"
+            @change="aiStore.setTaskModel('enhancer', $event)"
+          />
+          <AiReasoningSelector
+            compact
+            :disabled="isStreaming"
+            :profile-id="enhancer.profile.id"
+            :model-id="enhancer.modelId"
+          />
         </div>
 
         <div class="flex shrink-0 items-center gap-2">

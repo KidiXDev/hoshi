@@ -1,26 +1,50 @@
-export interface AiConfig {
+export type AiProviderKind = 'openrouter' | 'openai-compatible';
+
+export type AiReasoningEffort =
+  | 'default'
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh';
+
+export interface AiProfile {
+  id: string;
+  name: string;
+  provider: AiProviderKind;
   apiKey: string;
+  baseUrl: string;
   selectedModel: string;
-  titleModel?: string;
+  temperature: number;
+  topP: number | null;
+  contextTokenLimit: number;
+  maxOutputTokens: number;
+  reasoningEffort: AiReasoningEffort;
+  providerOverride: string;
+  allowProviderFallbacks: boolean;
+  visionSupport: boolean;
+  customHeaders: string;
+}
+
+export type AiTask = 'title' | 'enhancer';
+
+export interface AiTaskOverride {
+  profileId: string;
+  model: string;
+}
+
+export interface AiConfig {
+  profiles: AiProfile[];
+  activeProfileId: string;
+  overrides: Record<AiTask, AiTaskOverride>;
+  maxToolSteps: number;
   customSystemPrompt: string;
   enhancerSystemPrompt?: string;
   mossCustomSystemPrompt?: string;
   mossEnhancerSystemPrompt?: string;
   enhancerUsesAssistantInstruction?: boolean;
   autoApply: boolean;
-  temperature: number;
-  contextTokenLimit: number;
-  maxOutputTokens: number;
-  reasoningEffort?:
-    | 'default'
-    | 'none'
-    | 'minimal'
-    | 'low'
-    | 'medium'
-    | 'high'
-    | 'xhigh';
-  providerOverride?: string;
-  allowProviderFallbacks?: boolean;
 }
 
 export interface OpenRouterModelArchitecture {

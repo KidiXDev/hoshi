@@ -1,9 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
-import { useDebounceFn } from '@vueuse/core';
+import { computed, ref, watch } from 'vue';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ExternalLink, Loader2, Sparkles, Trash2, Wifi } from '@lucide/vue';
+import {
+  Copy,
+  ExternalLink,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  Wifi
+} from '@lucide/vue';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,139 +24,192 @@ import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { PROFILE_INSTRUCTION_KEYS } from '@/services/aiService';
+import {
+  AI_PROVIDERS,
+  DEFAULT_COMPATIBLE_BASE_URL,
+  DEFAULT_AI_PROFILE,
+  PROFILE_INSTRUCTION_KEYS,
+  testProfileConnection
+} from '@/services/aiService';
 import { useAiStore } from '@/stores/aiStore';
 import { WORKFLOW_PROFILES, useWorkflowStore } from '@/stores/workflowStore';
+import type { AiProfile, AiProviderKind, AiTask } from '@/types/ai';
 import type { WorkflowProfile } from '@/types/workflow';
 import AiModelSelector from '@/components/common/AiModelSelector.vue';
+import AiProfileSelector from '@/components/common/AiProfileSelector.vue';
 import AiReasoningSelector from '@/components/common/AiReasoningSelector.vue';
+import HelpTooltip from '@/components/common/HelpTooltip.vue';
 import SettingsSection from '@/components/layout/SettingsSection.vue';
 
 const emit = defineEmits<{ saved: [] }>();
-function showSaved() {
+const aiStore = useAiStore();
+const profile = computed(() => aiStore.activeProfile);
+const isOpenRouter = computed(() => profile.value.provider === 'openrouter');
+
+function save() {
+  void aiStore.saveConfig();
   emit('saved');
 }
-const aiStore = useAiStore();
+
+function saveAndRefreshModels() {
+  save();
+  void aiStore.refreshModels(true, profile.value.id);
+}
+
+// Profile management
+function removeActiveProfile() {
+  aiStore.removeProfile(profile.value.id);
+  emit('saved');
+}
+
+function changeProvider(value: unknown) {
+  if (typeof value !== 'string' || value === profile.value.provider) return;
+  const provider = value as AiProviderKind;
+  profile.value.provider = provider;
+  profile.value.selectedModel =
+    provider === 'openrouter' ? DEFAULT_AI_PROFILE.selectedModel : '';
+  if (provider === 'openai-compatible' && !profile.value.baseUrl.trim())
+    profile.value.baseUrl = DEFAULT_COMPATIBLE_BASE_URL;
+  saveAndRefreshModels();
+}
+
+// API key and connection test
+const apiKeyDraft = ref('');
+const isTesting = ref(false);
+const testResult = ref<{ ok: boolean; message: string } | null>(null);
+const hasApiKey = computed(() => !!profile.value.apiKey.trim());
+
+watch(
+  () => profile.value.id,
+  () => {
+    apiKeyDraft.value = '';
+    testResult.value = null;
+  }
+);
+
+function commitApiKey() {
+  const key = apiKeyDraft.value.trim();
+  if (!key) return;
+  profile.value.apiKey = key;
+  apiKeyDraft.value = '';
+  saveAndRefreshModels();
+}
+
+function clearApiKey() {
+  profile.value.apiKey = '';
+  apiKeyDraft.value = '';
+  save();
+}
+
+async function testConnection() {
+  commitApiKey();
+  isTesting.value = true;
+  testResult.value = null;
+  try {
+    testResult.value = {
+      ok: true,
+      message: await testProfileConnection(profile.value)
+    };
+    void aiStore.refreshModels(true, profile.value.id);
+  } catch (error) {
+    testResult.value = {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error)
+    };
+  } finally {
+    isTesting.value = false;
+  }
+}
+
+// Sampling sliders
+type NumericProfileKey =
+  | 'temperature'
+  | 'contextTokenLimit'
+  | 'maxOutputTokens';
+
+function sliderModel(key: NumericProfileKey, maximum?: () => number) {
+  return computed<number[]>({
+    get: () => [
+      maximum ? Math.min(profile.value[key], maximum()) : profile.value[key]
+    ],
+    set: ([value]) => {
+      profile.value[key] = value ?? DEFAULT_AI_PROFILE[key];
+    }
+  });
+}
+
+const contextMaximum = computed(() =>
+  Math.max(8192, aiStore.selectedModelInfo?.context_length ?? 131072)
+);
+const temperature = sliderModel('temperature');
+const contextTokens = sliderModel(
+  'contextTokenLimit',
+  () => contextMaximum.value
+);
+const responseTokens = sliderModel('maxOutputTokens');
+const topP = computed<number[]>({
+  get: () => [profile.value.topP ?? 1],
+  set: ([value]) => {
+    profile.value.topP = value ?? 1;
+  }
+});
+
+function toggleTopP(enabled: boolean) {
+  profile.value.topP = enabled ? 1 : null;
+  save();
+}
+
+const toolSteps = computed<number[]>({
+  get: () => [aiStore.config.maxToolSteps],
+  set: ([value]) => {
+    aiStore.config.maxToolSteps = value ?? 8;
+  }
+});
+
+// Task overrides
+const TASKS: Array<{ task: AiTask; label: string; hint: string }> = [
+  {
+    task: 'title',
+    label: 'Chat Titles',
+    hint: 'Names a chat after its first message. A small, fast model works best.'
+  },
+  {
+    task: 'enhancer',
+    label: 'Prompt Enhancer',
+    hint: 'Used by the Enhance prompt dialog in the generator.'
+  }
+];
+
+function overrideProfile(task: AiTask): AiProfile {
+  return aiStore.taskTarget(task).profile;
+}
+
+function setOverrideProfile(task: AiTask, profileId: string) {
+  const override = aiStore.config.overrides[task];
+  override.profileId = profileId;
+  override.model = '';
+  save();
+}
+
+function setOverrideModel(task: AiTask, model: string) {
+  aiStore.config.overrides[task].model = model;
+  save();
+}
+
+// Custom instructions
 const instructionProfile = ref<WorkflowProfile>(useWorkflowStore().profile);
 const instructionKeys = computed(
   () => PROFILE_INSTRUCTION_KEYS[instructionProfile.value]
 );
-const aiTemperature = computed<number[]>({
-  get: () => [aiStore.config.temperature],
-  set: ([value]) => {
-    aiStore.config.temperature = value ?? 0.7;
-  }
-});
-const aiContextMaximum = computed(() =>
-  Math.max(8192, aiStore.selectedModelInfo?.context_length ?? 131072)
-);
-const aiContextTokens = computed<number[]>({
-  get: () => [
-    Math.min(aiStore.config.contextTokenLimit, aiContextMaximum.value)
-  ],
-  set: ([value]) => {
-    aiStore.config.contextTokenLimit = value ?? 32768;
-  }
-});
-const aiResponseTokens = computed<number[]>({
-  get: () => [aiStore.config.maxOutputTokens],
-  set: ([value]) => {
-    aiStore.config.maxOutputTokens = value ?? 4096;
-  }
-});
-const openRouterApiKey = ref('');
-const savedOpenRouterApiKey = ref('');
-const hasOpenRouterApiKey = ref(false);
-const isTestingAi = ref(false);
-const aiTestResult = ref<{ ok: boolean; message: string } | null>(null);
-function loadAiSettings() {
-  const key = aiStore.config.apiKey.trim();
-  savedOpenRouterApiKey.value = key;
-  hasOpenRouterApiKey.value = !!key;
-  openRouterApiKey.value = '';
-}
-function clearOpenRouterApiKey() {
-  savedOpenRouterApiKey.value = '';
-  openRouterApiKey.value = '';
-  hasOpenRouterApiKey.value = false;
-  aiStore.config.apiKey = '';
-  void aiStore.saveConfig();
-  showSaved();
-}
-const autosaveAiSettings = useDebounceFn(() => {
-  const newKey = openRouterApiKey.value.trim();
-  if (newKey) {
-    aiStore.config.apiKey = newKey;
-    savedOpenRouterApiKey.value = newKey;
-    hasOpenRouterApiKey.value = true;
-    openRouterApiKey.value = '';
-  }
-  void aiStore.saveConfig();
-  showSaved();
-}, 300);
-async function testOpenRouterConnection() {
-  const key = openRouterApiKey.value.trim() || savedOpenRouterApiKey.value;
-  if (!key) {
-    aiTestResult.value = {
-      ok: false,
-      message: 'Please enter an API key first'
-    };
-    return;
-  }
-  isTestingAi.value = true;
-  aiTestResult.value = null;
-  try {
-    const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
-      headers: { Authorization: `Bearer ${key}` }
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        data?: { label?: string; usage?: number; limit?: number };
-      };
-      aiTestResult.value = {
-        ok: true,
-        message: `Connected! ${data?.data?.label ? `(${data.data.label})` : 'Key is valid'}`
-      };
-      if (openRouterApiKey.value.trim()) {
-        aiStore.config.apiKey = openRouterApiKey.value.trim();
-        savedOpenRouterApiKey.value = openRouterApiKey.value.trim();
-        hasOpenRouterApiKey.value = true;
-        openRouterApiKey.value = '';
-        void aiStore.saveConfig();
-      }
-      void aiStore.refreshModels(true);
-    } else {
-      aiTestResult.value = {
-        ok: false,
-        message: `Authentication failed: HTTP ${res.status}`
-      };
-    }
-  } catch (err) {
-    aiTestResult.value = { ok: false, message: String(err) };
-  } finally {
-    isTestingAi.value = false;
-  }
-}
-watch(
-  () => aiStore.config.apiKey,
-  (val) => {
-    savedOpenRouterApiKey.value = val;
-    hasOpenRouterApiKey.value = !!val;
-  }
-);
-function saveAiTuning() {
-  void aiStore.saveConfig();
-  showSaved();
-}
-onMounted(loadAiSettings);
 </script>
 <template>
-  <SettingsSection title="Image Prompt Assistant (OpenRouter)">
+  <SettingsSection title="Image Prompt Assistant">
     <template #icon>
       <Sparkles class="h-3.5 w-3.5" />
     </template>
     <template #actions>
       <Button
+        v-if="isOpenRouter"
         type="button"
         variant="outline"
         size="sm"
@@ -155,236 +221,486 @@ onMounted(loadAiSettings);
       </Button>
     </template>
 
-    <!-- OpenRouter API Key Input -->
+    <!-- Profile -->
+    <Field class="gap-1.5">
+      <div class="flex items-center gap-1.5">
+        <FieldLabel class="text-xs">Active Profile</FieldLabel>
+        <HelpTooltip
+          text="Each profile keeps its own provider, key, model and sampling settings. Switch profiles here or in the assistant drawer."
+        />
+      </div>
+      <div class="flex items-center gap-1.5">
+        <AiProfileSelector
+          :model-value="profile.id"
+          @update:model-value="
+            (id) => {
+              aiStore.setActiveProfile(id);
+              emit('saved');
+            }
+          "
+        />
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button
+              variant="outline"
+              size="icon"
+              class="h-8 w-8 shrink-0"
+              title="Add profile"
+            >
+              <Plus class="h-3.5 w-3.5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              v-for="option in AI_PROVIDERS"
+              :key="option.value"
+              class="text-xs"
+              @click="
+                () => {
+                  aiStore.addProfile(option.value);
+                  emit('saved');
+                }
+              "
+            >
+              New {{ option.label }} profile
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button
+          variant="outline"
+          size="icon"
+          class="h-8 w-8 shrink-0"
+          title="Duplicate profile"
+          @click="
+            () => {
+              aiStore.duplicateProfile(profile.id);
+              emit('saved');
+            }
+          "
+        >
+          <Copy class="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          class="hover:text-destructive h-8 w-8 shrink-0"
+          title="Delete profile"
+          :disabled="aiStore.config.profiles.length <= 1"
+          @click="removeActiveProfile"
+        >
+          <Trash2 class="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    </Field>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <Field class="gap-1.5">
+        <FieldLabel class="text-xs">Profile Name</FieldLabel>
+        <Input
+          v-model="profile.name"
+          class="h-8 text-xs"
+          @change="
+            () => {
+              if (!profile.name.trim()) profile.name = 'Untitled';
+              save();
+            }
+          "
+        />
+      </Field>
+      <Field class="gap-1.5">
+        <FieldLabel class="text-xs">Provider</FieldLabel>
+        <ToggleGroup
+          :model-value="profile.provider"
+          type="single"
+          variant="outline"
+          aria-label="AI provider"
+          class="border-border bg-muted/60 h-8 w-full rounded-md border p-0.5"
+          @update:model-value="changeProvider"
+        >
+          <ToggleGroupItem
+            v-for="option in AI_PROVIDERS"
+            :key="option.value"
+            :value="option.value"
+            class="data-[state=on]:bg-background data-[state=on]:text-foreground h-7 flex-1 px-2.5 text-xs data-[state=on]:shadow-xs"
+          >
+            {{ option.label }}
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </Field>
+    </div>
+
+    <!-- Base URL -->
+    <Field v-if="profile.provider === 'openai-compatible'" class="gap-1.5">
+      <div class="flex items-center gap-1.5">
+        <FieldLabel class="text-xs">Base URL</FieldLabel>
+        <HelpTooltip
+          text="Any OpenAI-style chat completions endpoint, such as LM Studio, Ollama, vLLM, llama.cpp or a hosted gateway. Include the version path, usually /v1."
+        />
+      </div>
+      <Input
+        v-model="profile.baseUrl"
+        :placeholder="DEFAULT_COMPATIBLE_BASE_URL"
+        class="h-8 font-mono text-xs"
+        @change="saveAndRefreshModels"
+      />
+    </Field>
+
+    <!-- API Key -->
     <Field class="gap-1.5">
       <div class="flex items-center justify-between">
-        <FieldLabel class="text-xs">OpenRouter API Key</FieldLabel>
+        <FieldLabel class="text-xs">
+          {{ isOpenRouter ? 'OpenRouter API Key' : 'API Key (Optional)' }}
+        </FieldLabel>
         <button
           type="button"
-          :disabled="isTestingAi || (!openRouterApiKey && !hasOpenRouterApiKey)"
+          :disabled="
+            isTesting ||
+            (isOpenRouter ? !apiKeyDraft && !hasApiKey : !profile.baseUrl)
+          "
           class="text-primary flex cursor-pointer items-center gap-1 text-xs hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-          @click="testOpenRouterConnection"
+          @click="testConnection"
         >
-          <Loader2 v-if="isTestingAi" class="h-3 w-3 animate-spin" />
+          <Loader2 v-if="isTesting" class="h-3 w-3 animate-spin" />
           <Wifi v-else class="h-3 w-3" />
           <span>Test Connection</span>
         </button>
       </div>
       <div class="relative">
         <Input
-          v-model="openRouterApiKey"
+          v-model="apiKeyDraft"
           type="password"
           autocomplete="new-password"
-          :placeholder="
-            hasOpenRouterApiKey ? 'Saved' : 'Enter OpenRouter API key'
-          "
+          :placeholder="hasApiKey ? 'Saved' : 'Enter API key'"
           class="pr-10 font-mono text-xs"
-          @keydown.enter="autosaveAiSettings.flush()"
-          @blur="autosaveAiSettings.flush()"
+          @keydown.enter="commitApiKey"
+          @blur="commitApiKey"
         />
         <button
-          v-if="hasOpenRouterApiKey && !openRouterApiKey"
+          v-if="hasApiKey && !apiKeyDraft"
           type="button"
           class="text-muted-foreground hover:text-destructive absolute top-1/2 right-2.5 -translate-y-1/2 p-1 transition-colors"
-          title="Remove saved OpenRouter API key"
-          @click="clearOpenRouterApiKey"
+          title="Remove saved API key"
+          @click="clearApiKey"
         >
           <Trash2 class="h-3.5 w-3.5" />
         </button>
       </div>
       <div
-        v-if="aiTestResult"
+        v-if="testResult"
         class="text-xs"
-        :class="aiTestResult.ok ? 'text-emerald-500' : 'text-destructive'"
+        :class="testResult.ok ? 'text-emerald-500' : 'text-destructive'"
       >
-        {{ aiTestResult.message }}
+        {{ testResult.message }}
       </div>
     </Field>
 
-    <!-- Default Model Selector with Search -->
+    <!-- Model -->
     <Field class="gap-1.5">
       <FieldLabel class="text-xs">Default Model</FieldLabel>
       <AiModelSelector
-        :model-value="aiStore.config.selectedModel"
+        :profile-id="profile.id"
+        :model-value="profile.selectedModel"
+        :placeholder="isOpenRouter ? 'Select model' : 'Type or pick a model ID'"
         @change="
           (val) => {
-            aiStore.config.selectedModel = val;
-            void aiStore.saveConfig();
-            showSaved();
+            profile.selectedModel = val;
+            save();
           }
         "
       />
     </Field>
 
-    <AiReasoningSelector />
+    <AiReasoningSelector :profile-id="profile.id" />
 
-    <!-- Chat Title Model -->
-    <Field class="gap-1.5">
-      <FieldLabel class="text-xs">Chat Title Model</FieldLabel>
+    <div
+      v-if="profile.provider === 'openai-compatible'"
+      class="border-border/60 bg-muted/20 flex items-center justify-between gap-3 rounded-lg border p-3"
+    >
       <div class="flex items-center gap-1.5">
-        <AiModelSelector
-          :model-value="aiStore.config.titleModel ?? ''"
-          placeholder="Same as default model"
-          @change="
-            (val) => {
-              aiStore.config.titleModel = val;
-              void aiStore.saveConfig();
-              showSaved();
-            }
-          "
-        />
-        <Button
-          v-if="aiStore.config.titleModel"
-          variant="ghost"
-          size="icon"
-          class="h-8 w-8 shrink-0"
-          title="Use default model for titles"
-          @click="
-            () => {
-              aiStore.config.titleModel = '';
-              void aiStore.saveConfig();
-              showSaved();
-            }
-          "
+        <Label
+          for="ai-vision-support-switch"
+          class="text-foreground cursor-pointer text-xs font-medium"
         >
-          <Trash2 class="h-3.5 w-3.5" />
-        </Button>
+          Vision Input
+        </Label>
+        <HelpTooltip
+          text="Turn on for vision models so attachments and reference images are sent."
+        />
       </div>
-      <p class="text-muted-foreground text-xs">
-        Used to auto-name a chat after its first message.
-      </p>
-    </Field>
+      <Switch
+        id="ai-vision-support-switch"
+        :model-value="profile.visionSupport"
+        @update:model-value="
+          (val: boolean) => {
+            profile.visionSupport = val;
+            save();
+          }
+        "
+      />
+    </div>
 
+    <!-- Sampling -->
     <div class="border-border/60 bg-muted/20 grid gap-4 rounded-lg border p-3">
       <Field class="gap-2">
         <div class="flex items-center justify-between">
-          <FieldLabel class="text-xs">Temperature</FieldLabel>
+          <div class="flex items-center gap-1.5">
+            <FieldLabel class="text-xs">Temperature</FieldLabel>
+            <HelpTooltip
+              text="Higher values give more varied replies. Lower values are more predictable."
+            />
+          </div>
           <span class="text-primary font-mono text-xs">
-            {{ aiStore.config.temperature.toFixed(1) }}
+            {{ profile.temperature.toFixed(1) }}
           </span>
         </div>
         <Slider
-          v-model="aiTemperature"
+          v-model="temperature"
           :min="0"
           :max="2"
           :step="0.1"
           aria-label="AI temperature"
-          @value-commit="saveAiTuning"
+          @value-commit="save"
         />
       </Field>
 
       <Field class="gap-2">
         <div class="flex items-center justify-between">
-          <FieldLabel class="text-xs">Chat Context Tokens</FieldLabel>
+          <div class="flex items-center gap-1.5">
+            <Label
+              for="ai-top-p-switch"
+              class="flex cursor-pointer items-center gap-2 text-xs"
+            >
+              <Switch
+                id="ai-top-p-switch"
+                :model-value="profile.topP !== null"
+                @update:model-value="toggleTopP"
+              />
+              Top P
+            </Label>
+            <HelpTooltip
+              text="Limits sampling to the most likely tokens. When off, the provider default applies."
+            />
+          </div>
           <span class="text-primary font-mono text-xs">
-            {{ aiContextTokens[0]?.toLocaleString() }}
+            {{ profile.topP === null ? 'Default' : profile.topP.toFixed(2) }}
           </span>
         </div>
         <Slider
-          v-model="aiContextTokens"
+          v-if="profile.topP !== null"
+          v-model="topP"
+          :min="0.05"
+          :max="1"
+          :step="0.05"
+          aria-label="AI top P"
+          @value-commit="save"
+        />
+      </Field>
+
+      <Field class="gap-2">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <FieldLabel class="text-xs">Chat Context Tokens</FieldLabel>
+            <HelpTooltip
+              text="Approximate chat history budget sent with each message, capped by the model context size when it is known."
+            />
+          </div>
+          <span class="text-primary font-mono text-xs">
+            {{ contextTokens[0]?.toLocaleString() }}
+          </span>
+        </div>
+        <Slider
+          v-model="contextTokens"
           :min="2048"
-          :max="aiContextMaximum"
+          :max="contextMaximum"
           :step="1024"
           aria-label="Chat context token budget"
-          @value-commit="saveAiTuning"
+          @value-commit="save"
         />
-        <p class="text-muted-foreground text-xs">
-          Approximate history budget, capped by the selected model.
-        </p>
       </Field>
 
       <Field class="gap-2">
         <div class="flex items-center justify-between">
-          <FieldLabel class="text-xs">Response Tokens</FieldLabel>
+          <div class="flex items-center gap-1.5">
+            <FieldLabel class="text-xs">Response Tokens</FieldLabel>
+            <HelpTooltip
+              text="Maximum length of one reply, thinking included."
+            />
+          </div>
           <span class="text-primary font-mono text-xs">
-            {{ aiStore.config.maxOutputTokens.toLocaleString() }}
+            {{ profile.maxOutputTokens.toLocaleString() }}
           </span>
         </div>
         <Slider
-          v-model="aiResponseTokens"
+          v-model="responseTokens"
           :min="512"
-          :max="16384"
+          :max="32768"
           :step="512"
           aria-label="Maximum AI response tokens"
-          @value-commit="saveAiTuning"
+          @value-commit="save"
         />
       </Field>
     </div>
 
-    <!-- Provider Routing Override (Custom Provider) -->
+    <!-- OpenRouter routing -->
+    <template v-if="isOpenRouter">
+      <Field class="gap-1.5">
+        <div class="flex items-center gap-1.5">
+          <FieldLabel class="text-xs">Provider Routing Order</FieldLabel>
+          <HelpTooltip
+            text="Comma-separated OpenRouter provider slugs to try first."
+          />
+        </div>
+        <Input
+          v-model="profile.providerOverride"
+          placeholder="deepinfra, together"
+          class="h-8 font-mono text-xs"
+          @change="save"
+        />
+      </Field>
+
+      <div
+        class="border-border/60 bg-muted/20 flex items-center justify-between rounded-lg border p-3"
+      >
+        <div class="flex items-center gap-1.5">
+          <Label
+            for="ai-provider-fallbacks-switch"
+            class="text-foreground cursor-pointer text-xs font-medium"
+          >
+            Allow Provider Fallbacks
+          </Label>
+          <HelpTooltip
+            text="Lets OpenRouter use other providers when the preferred ones are unavailable."
+          />
+        </div>
+        <Switch
+          id="ai-provider-fallbacks-switch"
+          :model-value="profile.allowProviderFallbacks"
+          @update:model-value="
+            (val: boolean) => {
+              profile.allowProviderFallbacks = val;
+              save();
+            }
+          "
+        />
+      </div>
+    </template>
+
+    <!-- Custom headers -->
     <Field class="gap-1.5">
-      <FieldLabel class="text-xs">
-        Provider Override (Custom Provider)
-      </FieldLabel>
-      <Input
-        v-model="aiStore.config.providerOverride"
-        placeholder="Enter your provider"
-        class="h-8 font-mono text-xs"
-        @change="
-          () => {
-            void aiStore.saveConfig();
-            showSaved();
-          }
-        "
+      <div class="flex items-center gap-1.5">
+        <FieldLabel class="text-xs">Extra Headers</FieldLabel>
+        <HelpTooltip
+          text="Optional. One Name: value per line, sent with every request from this profile."
+        />
+      </div>
+      <Textarea
+        v-model="profile.customHeaders"
+        rows="2"
+        placeholder="X-Custom-Header: value"
+        class="min-h-16 resize-y font-mono text-xs"
+        @change="saveAndRefreshModels"
       />
     </Field>
 
-    <!-- Allow Provider Fallbacks -->
-    <div
-      class="border-border/60 bg-muted/20 flex items-center justify-between rounded-lg border p-3"
-    >
-      <Label
-        for="ai-provider-fallbacks-switch"
-        class="text-foreground flex cursor-pointer items-center text-xs font-medium"
-      >
-        Allow Provider Fallbacks
-      </Label>
-      <Switch
-        id="ai-provider-fallbacks-switch"
-        :checked="aiStore.config.allowProviderFallbacks ?? true"
-        @update:checked="
-          (val: boolean) => {
-            aiStore.config.allowProviderFallbacks = val;
-            void aiStore.saveConfig();
-            showSaved();
-          }
-        "
+    <!-- Task overrides -->
+    <div class="flex items-center gap-1.5">
+      <span class="text-foreground text-xs font-medium">Task Overrides</span>
+      <HelpTooltip
+        text="Route a task to another profile or model. Empty fields follow the active profile."
       />
     </div>
+    <div class="border-border/60 bg-muted/20 grid gap-4 rounded-lg border p-3">
+      <Field v-for="item in TASKS" :key="item.task" class="gap-1.5">
+        <div class="flex items-center gap-1.5">
+          <FieldLabel class="text-xs">{{ item.label }}</FieldLabel>
+          <HelpTooltip :text="item.hint" />
+        </div>
+        <div class="grid gap-1.5 sm:grid-cols-2">
+          <AiProfileSelector
+            :model-value="aiStore.config.overrides[item.task].profileId"
+            inherit-label="Active profile"
+            @update:model-value="(id) => setOverrideProfile(item.task, id)"
+          />
+          <div class="flex items-center gap-1.5">
+            <AiModelSelector
+              :profile-id="overrideProfile(item.task).id"
+              :model-value="aiStore.config.overrides[item.task].model"
+              :placeholder="`Profile default (${overrideProfile(item.task).selectedModel || 'none'})`"
+              @change="(val) => setOverrideModel(item.task, val)"
+            />
+            <Button
+              v-if="aiStore.config.overrides[item.task].model"
+              variant="ghost"
+              size="icon"
+              class="h-8 w-8 shrink-0"
+              title="Use the profile default model"
+              @click="setOverrideModel(item.task, '')"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      </Field>
+    </div>
 
-    <!-- Auto-Apply Toggle Setting -->
-    <div
-      class="border-border/60 bg-muted/20 flex items-center justify-between rounded-lg border p-3"
-    >
-      <Label
-        for="ai-auto-apply-switch"
-        class="text-foreground flex cursor-pointer items-center text-xs font-medium"
-      >
-        Auto-Apply Requested Studio Actions
-      </Label>
-      <Switch
-        id="ai-auto-apply-switch"
-        :model-value="aiStore.config.autoApply"
-        @update:model-value="
-          (val: boolean) => {
-            aiStore.config.autoApply = val;
-            void aiStore.saveConfig();
-            showSaved();
-          }
-        "
-      />
+    <!-- Agent behaviour -->
+    <div class="border-border/60 bg-muted/20 grid gap-4 rounded-lg border p-3">
+      <Field class="gap-2">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <FieldLabel class="text-xs">Max Agent Steps</FieldLabel>
+            <HelpTooltip
+              text="How many tool calls and follow-ups the assistant may chain in one reply."
+            />
+          </div>
+          <span class="text-primary font-mono text-xs">
+            {{ aiStore.config.maxToolSteps }}
+          </span>
+        </div>
+        <Slider
+          v-model="toolSteps"
+          :min="1"
+          :max="24"
+          :step="1"
+          aria-label="Maximum assistant tool steps per reply"
+          @value-commit="save"
+        />
+      </Field>
+
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-1.5">
+          <Label
+            for="ai-auto-apply-switch"
+            class="text-foreground cursor-pointer text-xs font-medium"
+          >
+            Auto-Apply Studio Actions
+          </Label>
+          <HelpTooltip
+            text="Applies prompt changes and queues generations the assistant requests without asking for approval."
+          />
+        </div>
+        <Switch
+          id="ai-auto-apply-switch"
+          :model-value="aiStore.config.autoApply"
+          @update:model-value="
+            (val: boolean) => {
+              aiStore.config.autoApply = val;
+              save();
+            }
+          "
+        />
+      </div>
     </div>
 
     <!-- Custom Instructions Profile -->
     <div class="flex items-center justify-between gap-3">
-      <div class="flex flex-col gap-0.5">
+      <div class="flex items-center gap-1.5">
         <span class="text-foreground text-xs font-medium">
           Custom Instructions
         </span>
-        <span class="text-muted-foreground text-xs">
-          Each model profile keeps its own preferences. Image-prompting scope
-          and output formats always apply.
-        </span>
+        <HelpTooltip
+          text="Anima and MOSS keep separate instructions. Image-prompting scope and output formats always apply."
+        />
       </div>
       <ToggleGroup
         :model-value="instructionProfile"
@@ -411,13 +727,11 @@ onMounted(loadAiSettings);
 
     <!-- Chatbot Assistant Custom Instructions -->
     <Field class="gap-1.5">
-      <FieldLabel class="text-xs">
-        Prompt Assistant Preferences (Optional)
-      </FieldLabel>
+      <FieldLabel class="text-xs"> Assistant Preferences </FieldLabel>
       <Textarea
         :model-value="aiStore.config[instructionKeys.assistant]"
         rows="3"
-        placeholder="For example: Prefer concise hybrid prompts and restrained lighting."
+        placeholder="Optional, e.g. prefer concise hybrid prompts and restrained lighting."
         class="max-h-96 min-h-32 resize-y font-mono text-xs leading-relaxed"
         @update:model-value="
           (val) => {
@@ -431,9 +745,7 @@ onMounted(loadAiSettings);
     <!-- Prompt Enhancer Custom Instructions -->
     <Field class="gap-1.5">
       <div class="flex items-center justify-between gap-3">
-        <FieldLabel class="text-xs">
-          Prompt Enhancer Instructions (Optional)
-        </FieldLabel>
+        <FieldLabel class="text-xs"> Enhancer Instructions </FieldLabel>
         <Label
           for="enhancer-use-assistant-instruction"
           class="flex cursor-pointer items-center gap-2 text-xs"
@@ -445,8 +757,7 @@ onMounted(loadAiSettings);
             @update:model-value="
               (val: boolean) => {
                 aiStore.config.enhancerUsesAssistantInstruction = val;
-                void aiStore.saveConfig();
-                showSaved();
+                save();
               }
             "
           />
@@ -459,7 +770,7 @@ onMounted(loadAiSettings);
         :placeholder="
           aiStore.config.enhancerUsesAssistantInstruction
             ? 'Using assistant instructions'
-            : 'Enter custom guidelines...'
+            : 'Optional custom guidelines'
         "
         class="max-h-96 min-h-24 resize-y font-mono text-xs leading-relaxed"
         @update:model-value="

@@ -106,7 +106,7 @@ async function studio() {
 
   const store = useAiStore();
   await vi.waitUntil(() => store.isLoaded);
-  store.config.apiKey = 'test-only';
+  store.activeProfile.apiKey = 'test-only';
   return { store, workflow, queueGeneration, waitForGeneration };
 }
 

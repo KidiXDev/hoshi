@@ -400,6 +400,7 @@ pub fn run() {
             },
         )
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_http::init())
         .setup(|app| {
             let gallery_cache_dir = app.path().app_config_dir()?.join(".cache").join("gallery");
             app.state::<image_gallery::GalleryFiles>()
