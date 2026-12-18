@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { toast } from 'vue-sonner';
 import { loadAppData, saveAppData } from '../services/appStorage';
 import { ComfyApi } from '../services/comfyApi';
@@ -10,8 +10,10 @@ import type {
   ComfyUpdateStatus,
   LauncherConfig,
   LogEntry,
+  LogStream,
   ProcessStatus
 } from '../types/launcher';
+import { getLogLevel, parseAnsiToSpans } from '../utils/logFormatter';
 
 export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
   workingDir: '',
@@ -49,11 +51,14 @@ export function parseLauncherArgs(value: string): string[] {
 }
 
 const STORAGE_KEY = 'launcher_config';
+const MAX_LOGS = 2000;
+const LOG_TRIM_BATCH = 200;
 
 export const useLauncherStore = defineStore('launcher', () => {
   const config = ref<LauncherConfig>({ ...DEFAULT_LAUNCHER_CONFIG });
   const processStatus = ref<ProcessStatus>('stopped');
-  const logs = ref<LogEntry[]>([]);
+  const logs = shallowRef<LogEntry[]>([]);
+  let logSequence = 0;
   const isTerminalOpen = ref(false);
   const isUpdating = ref(false);
   const errorMessage = ref('');
@@ -156,21 +161,20 @@ export const useLauncherStore = defineStore('launcher', () => {
     }
   }
 
-  function addLog(
-    stream: 'stdout' | 'stderr' | 'system',
-    message: string,
-    timestamp?: number
-  ) {
-    const entry: LogEntry = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  function addLog(stream: LogStream, message: string, timestamp?: number) {
+    const time = timestamp || Date.now();
+    logs.value.push({
+      id: ++logSequence,
       stream,
       message,
-      timestamp: timestamp || Date.now()
-    };
-    logs.value.push(entry);
-    if (logs.value.length > 2000) {
-      logs.value.shift();
-    }
+      timestamp: time,
+      time: new Date(time).toLocaleTimeString(),
+      level: getLogLevel(stream, message),
+      spans: parseAnsiToSpans(message)
+    });
+    if (logs.value.length > MAX_LOGS + LOG_TRIM_BATCH)
+      logs.value.splice(0, logs.value.length - MAX_LOGS);
+    triggerRef(logs);
   }
 
   function clearLogs() {
@@ -190,7 +194,7 @@ export const useLauncherStore = defineStore('launcher', () => {
     try {
       if (!unlistenLog) {
         unlistenLog = await listen<{
-          stream: 'stdout' | 'stderr';
+          stream: LogStream;
           message: string;
           timestamp: number;
         }>('comfyui-log', (event) => {

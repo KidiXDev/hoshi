@@ -18,11 +18,11 @@ import {
 } from '@/components/ui/sheet';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useLauncherStore } from '../../stores/launcherStore';
-import { getLogLevel, parseAnsiToSpans } from '../../utils/logFormatter';
+import type { LogStreamFilter } from '../../types/launcher';
+import { useLogView } from '../../composables/useLogView';
+import LogLine from '../common/LogLine.vue';
 
 const launcherStore = useLauncherStore();
-const filterText = ref('');
-const streamFilter = ref<'all' | 'stdout' | 'stderr' | 'system'>('all');
 const autoScroll = ref(true);
 const { context: terminalScroll } = provideMessageScroller({
   get autoScroll() {
@@ -32,24 +32,9 @@ const { context: terminalScroll } = provideMessageScroller({
 const isFollowing = computed(
   () => autoScroll.value && !terminalScroll.scrollable.value.end
 );
-const MAX_VISIBLE_LOGS = 500;
-
-const filteredLogs = computed(() => {
-  if (!launcherStore.isTerminalOpen) return [];
-  const hasFilter = streamFilter.value !== 'all' || filterText.value.trim();
-  const logs = hasFilter
-    ? launcherStore.logs
-    : launcherStore.logs.slice(-MAX_VISIBLE_LOGS);
-  return logs.filter((log) => {
-    if (streamFilter.value !== 'all' && log.stream !== streamFilter.value) {
-      return false;
-    }
-    if (filterText.value.trim()) {
-      return log.message.toLowerCase().includes(filterText.value.toLowerCase());
-    }
-    return true;
-  });
-});
+const { filterText, streamFilter, filteredLogs, copyAllLogs } = useLogView(
+  () => launcherStore.isTerminalOpen
+);
 
 // Toggle buttons live outside the sheet; without this the outside-pointerdown
 // dismiss closes it and the button's click immediately reopens it.
@@ -99,16 +84,6 @@ function startResize(event: PointerEvent) {
 function toggleAutoScroll() {
   autoScroll.value = !isFollowing.value;
   if (autoScroll.value) terminalScroll.scrollToEnd();
-}
-
-function copyAllLogs() {
-  const text = launcherStore.logs
-    .map(
-      (l) =>
-        `[${new Date(l.timestamp).toLocaleTimeString()}] [${l.stream.toUpperCase()}] ${l.message}`
-    )
-    .join('\n');
-  navigator.clipboard.writeText(text);
 }
 </script>
 
@@ -175,12 +150,7 @@ function copyAllLogs() {
               class="gap-1"
               @update:model-value="
                 (val: any) => {
-                  if (val)
-                    streamFilter = val as
-                      | 'all'
-                      | 'stdout'
-                      | 'stderr'
-                      | 'system';
+                  if (val) streamFilter = val as LogStreamFilter;
                 }
               "
             >
@@ -266,49 +236,7 @@ function copyAllLogs() {
             No log output available. Start ComfyUI to see console logs.
           </div>
 
-          <div
-            v-for="log in filteredLogs"
-            :key="log.id"
-            class="border-border/20 hover:bg-muted/40 flex items-start gap-2 border-b py-0.5"
-          >
-            <span class="text-muted-foreground shrink-0 pt-0.5 text-xs">
-              {{ new Date(log.timestamp).toLocaleTimeString() }}
-            </span>
-            <span
-              class="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold uppercase"
-              :class="{
-                'border border-emerald-500/30 bg-emerald-500/10 text-emerald-400':
-                  getLogLevel(log.stream, log.message) === 'stdout',
-                'border border-sky-500/30 bg-sky-500/10 text-sky-400':
-                  getLogLevel(log.stream, log.message) === 'info',
-                'border border-amber-500/30 bg-amber-500/10 text-amber-400':
-                  getLogLevel(log.stream, log.message) === 'warn',
-                'border border-rose-500/30 bg-rose-500/10 text-rose-400':
-                  getLogLevel(log.stream, log.message) === 'error',
-                'border-primary/30 bg-primary/10 text-primary border':
-                  getLogLevel(log.stream, log.message) === 'system'
-              }"
-            >
-              {{ getLogLevel(log.stream, log.message).toUpperCase() }}
-            </span>
-            <span class="text-foreground flex-1 break-all whitespace-pre-wrap">
-              <span
-                v-for="(span, spanIndex) in parseAnsiToSpans(log.message)"
-                :key="spanIndex"
-                :class="
-                  span.className ||
-                  (getLogLevel(log.stream, log.message) === 'error'
-                    ? 'text-destructive font-semibold'
-                    : getLogLevel(log.stream, log.message) === 'warn'
-                      ? 'text-amber-300'
-                      : getLogLevel(log.stream, log.message) === 'system'
-                        ? 'text-primary font-semibold'
-                        : '')
-                "
-                >{{ span.text }}</span
-              >
-            </span>
-          </div>
+          <LogLine v-for="log in filteredLogs" :key="log.id" :log="log" />
         </MessageScrollerContent>
       </MessageScrollerViewport>
     </SheetContent>

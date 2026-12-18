@@ -1,3 +1,4 @@
+import type { FormattedSpan, LogLevel } from '../utils/logFormatter';
 import type { WorkflowProfile } from './workflow';
 
 export type PromptAutocompleteSource = 'tag' | 'word';
@@ -44,9 +45,16 @@ export interface ComfyUpdateStatus {
   commits: ComfyCommit[];
 }
 
+export type LogStream = 'stdout' | 'stderr' | 'system';
+
+export type LogStreamFilter = 'all' | LogStream;
+
 export interface LogEntry {
-  id: string;
-  stream: 'stdout' | 'stderr' | 'system';
+  id: number;
+  stream: LogStream;
   message: string;
   timestamp: number;
+  time: string;
+  level: LogLevel;
+  spans: FormattedSpan[];
 }
