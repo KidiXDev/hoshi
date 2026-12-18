@@ -73,7 +73,6 @@ const HASH_BUFFER: usize = 8 * 1024 * 1024;
 const HASH_PIPELINE_DEPTH: usize = 3;
 const MAX_SUGGESTED_WORDS: usize = 24;
 const SYNC_SPACING: Duration = Duration::from_millis(250);
-const MAX_CONCURRENT_THUMBNAILS: usize = 4;
 const THUMBNAIL_VERSION: &str = "v2";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -256,9 +255,6 @@ pub struct ModelIndex {
     state: Arc<RwLock<IndexState>>,
     config_dir: Arc<RwLock<Option<PathBuf>>>,
     thumbnails_in_flight: Arc<(Mutex<HashSet<String>>, Condvar)>,
-    /// Counting semaphore so a freshly rendered grid page does not decode
-    /// dozens of full-size preview images at once.
-    encode_slots: Arc<(Mutex<usize>, Condvar)>,
     scan_lock: Arc<Mutex<()>>,
     cancel_sync: Arc<AtomicBool>,
 }
@@ -269,7 +265,6 @@ impl Default for ModelIndex {
             state: Arc::default(),
             config_dir: Arc::default(),
             thumbnails_in_flight: Arc::new((Mutex::new(HashSet::new()), Condvar::new())),
-            encode_slots: Arc::new((Mutex::new(MAX_CONCURRENT_THUMBNAILS), Condvar::new())),
             scan_lock: Arc::default(),
             cancel_sync: Arc::new(AtomicBool::new(false)),
         }
@@ -593,8 +588,7 @@ impl ModelIndex {
                 return read_sealed_thumbnail(&cached).map(|bytes| (bytes, "image/jpeg"));
             }
             drop(in_flight);
-            let result = self.with_encode_slot(|| {
-                let bytes = encode_jpeg_thumbnail(&preview, 400, 82)?;
+            let result = encode_jpeg_thumbnail(&preview, 400, 82).and_then(|bytes| {
                 write_sealed_thumbnail(&cached, &bytes)?;
                 Some((bytes, "image/jpeg"))
             });
@@ -613,21 +607,6 @@ impl ModelIndex {
             _ => return None,
         };
         Some((bytes, content_type))
-    }
-
-    /// Runs `encode` while holding one of the bounded thumbnail-encode slots.
-    fn with_encode_slot<T>(&self, encode: impl FnOnce() -> Option<T>) -> Option<T> {
-        let (slots, ready) = &*self.encode_slots;
-        let mut free = slots.lock().ok()?;
-        free = ready.wait_while(free, |free| *free == 0).ok()?;
-        *free -= 1;
-        drop(free);
-        let result = encode();
-        if let Ok(mut free) = slots.lock() {
-            *free += 1;
-            ready.notify_one();
-        }
-        result
     }
 
     fn clear_thumbnails(&self, id: &str) {
