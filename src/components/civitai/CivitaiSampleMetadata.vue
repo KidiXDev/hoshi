@@ -7,7 +7,9 @@ import {
   Wand2,
   FileCode,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  FileQuestion,
+  Loader2
 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import type { CivitaiImage } from '@/services/civitai';
@@ -16,6 +18,7 @@ defineProps<{
   activeImage?: CivitaiImage;
   appliedToWorkflow: boolean;
   copiedKey: string | null;
+  loading?: boolean;
 }>();
 const emit = defineEmits<{ apply: []; copy: [text: string, key: string] }>();
 const showRawMeta = ref(false);
@@ -168,5 +171,21 @@ const showRawMeta = ref(false);
           >{{ JSON.stringify(activeImage.meta, null, 2) }}</pre>
       </div>
     </div>
+  </div>
+  <div
+    v-else-if="loading"
+    class="text-muted-foreground flex flex-col items-center gap-2 py-10 text-xs"
+    role="status"
+  >
+    <Loader2 class="h-5 w-5 animate-spin" />
+    <span>Loading generation parameters…</span>
+  </div>
+  <div
+    v-else
+    class="text-muted-foreground flex flex-col items-center gap-2 px-4 py-10 text-center text-xs"
+  >
+    <FileQuestion class="h-8 w-8 opacity-50" />
+    <span class="text-foreground font-medium">No generation parameters</span>
+    <span>The creator didn't share the prompt or settings for this image.</span>
   </div>
 </template>

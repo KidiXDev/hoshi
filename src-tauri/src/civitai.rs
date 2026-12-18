@@ -1,5 +1,5 @@
 use reqwest::blocking::{Client, Response};
-use reqwest::header::{CACHE_CONTROL, RANGE, REFERER};
+use reqwest::header::{CACHE_CONTROL, RANGE};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -185,6 +185,7 @@ fn model_images_url(search: &ImageSearch) -> Result<reqwest::Url, String> {
         params.append_pair("modelVersionId", &search.model_version_id.to_string());
         params.append_pair("limit", "24");
         params.append_pair("sort", "Most Reactions");
+        params.append_pair("withMeta", "true");
         if !search.nsfw {
             params.append_pair("nsfw", "None");
         }
@@ -251,28 +252,38 @@ pub async fn model_by_id(app_handle: AppHandle, id: u64, api_key: String) -> Res
         .map_err(|error| error.to_string())?
 }
 
+fn image_generation_meta(mut response: Value) -> Value {
+    let mut meta = response
+        .pointer_mut("/items/0/meta")
+        .map(Value::take)
+        .unwrap_or_default();
+    if meta.get("meta").is_some_and(Value::is_object) {
+        meta = meta["meta"].take();
+    }
+    if let Some(object) = meta.as_object_mut() {
+        object.remove("comfy");
+    }
+    meta
+}
+
 #[tauri::command]
 pub async fn image_generation_data(app_handle: AppHandle, id: u64) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let url = reqwest::Url::parse_with_params(
-            "https://civitai.com/api/trpc/image.getGenerationData",
-            [(
-                "input",
-                serde_json::json!({ "json": { "id": id } }).to_string(),
-            )],
+            &format!("{API_BASE}/images"),
+            [
+                ("imageId", id.to_string().as_str()),
+                ("withMeta", "true"),
+                ("nsfw", "X"),
+            ],
         )
         .map_err(|error| error.to_string())?;
         cached_json(&app_handle, url.as_str(), MODEL_TTL_SECONDS, || {
             let response = client()?
                 .get(url.clone())
-                .header(REFERER, "https://civitai.com/")
                 .send()
                 .map_err(|error| error.to_string())?;
-            let mut meta = response_json(response)?["result"]["data"]["json"]["meta"].take();
-            if let Some(object) = meta.as_object_mut() {
-                object.remove("comfy");
-            }
-            Ok(meta)
+            Ok(image_generation_meta(response_json(response)?))
         })
     })
     .await
@@ -623,8 +634,8 @@ pub async fn download(
 #[cfg(test)]
 mod tests {
     use super::{
-        is_civitai_host, is_image_item, model_folder, model_images_url, preview_extension,
-        safe_filename, select_file, ImageSearch,
+        image_generation_meta, is_civitai_host, is_image_item, model_folder, model_images_url,
+        preview_extension, safe_filename, select_file, ImageSearch,
     };
 
     #[test]
@@ -771,11 +782,31 @@ mod tests {
         };
         assert_eq!(
             model_images_url(&search(false, None)).unwrap().as_str(),
-            "https://civitai.com/api/v1/images?modelVersionId=42&limit=24&sort=Most+Reactions&nsfw=None"
+            "https://civitai.com/api/v1/images?modelVersionId=42&limit=24&sort=Most+Reactions&withMeta=true&nsfw=None"
         );
         assert_eq!(
             model_images_url(&search(true, Some("feed:1:2"))).unwrap().as_str(),
-            "https://civitai.com/api/v1/images?modelVersionId=42&limit=24&sort=Most+Reactions&cursor=feed%3A1%3A2"
+            "https://civitai.com/api/v1/images?modelVersionId=42&limit=24&sort=Most+Reactions&withMeta=true&cursor=feed%3A1%3A2"
+        );
+    }
+
+    #[test]
+    fn reads_generation_meta_from_wrapped_and_flat_shapes() {
+        let wrapped = serde_json::json!({
+            "items": [{ "meta": { "id": 7, "meta": { "seed": 1, "comfy": "{}" } } }]
+        });
+        let flat = serde_json::json!({ "items": [{ "meta": { "seed": 1 } }] });
+        assert_eq!(
+            image_generation_meta(wrapped),
+            serde_json::json!({ "seed": 1 })
+        );
+        assert_eq!(
+            image_generation_meta(flat),
+            serde_json::json!({ "seed": 1 })
+        );
+        assert_eq!(
+            image_generation_meta(serde_json::json!({ "items": [] })),
+            serde_json::Value::Null
         );
     }
 }
