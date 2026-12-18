@@ -182,7 +182,6 @@ export const useComfyStore = defineStore('comfy', () => {
   const lastGeneratedImage = ref<GenerationResult | null>(null);
   const executionError = ref<string | null>(null);
   const generationStartTime = ref<number>(0);
-  const currentPromptNodes = ref<Record<string, Record<string, unknown>>>({});
 
   let wsClient: ComfyWsClient | null = null;
   let pollInterval: ReturnType<typeof setInterval> | null = null;
@@ -244,7 +243,6 @@ export const useComfyStore = defineStore('comfy', () => {
 
   function activateGeneration(entry: PendingGeneration) {
     currentPromptId.value = entry.id;
-    currentPromptNodes.value = entry.nodes;
     currentNode.value = null;
     currentStep.value = 0;
     maxSteps.value = getWorkflowSteps(entry.workflowState);
@@ -266,7 +264,6 @@ export const useComfyStore = defineStore('comfy', () => {
     if (next) activateGeneration(next);
     else {
       currentPromptId.value = null;
-      currentPromptNodes.value = {};
       currentNode.value = null;
     }
   }
