@@ -63,6 +63,7 @@ import {
   refreshOutputImages,
   type OutputImage
 } from '../services/imageGallery';
+import { useComfyStore } from '../stores/comfyStore';
 import { useGalleryCacheStore } from '../stores/galleryCacheStore';
 import { useLauncherStore } from '../stores/launcherStore';
 import { pickCompareTarget } from '@/utils/imageCompare';
@@ -158,6 +159,7 @@ const CARD_FOOTER_HEIGHT = 52;
 const OVERSCAN_ROWS = 6;
 const launcherStore = useLauncherStore();
 const galleryCache = useGalleryCacheStore();
+const comfyStore = useComfyStore();
 
 const images = shallowRef<OutputImage[]>([]);
 const query = ref('');
@@ -343,6 +345,17 @@ function deactivateView() {
   compareSource.value = undefined;
 }
 
+async function refreshImages() {
+  if (galleryCache.isRebuilding || !launcherStore.hasComfyDirectory) return;
+  const workingDir = launcherStore.config.workingDir;
+  await refreshOutputImages(workingDir, launcherStore.launchArgs)
+    .then((latestImages) => {
+      if (workingDir === launcherStore.config.workingDir)
+        images.value = latestImages;
+    })
+    .catch(() => {});
+}
+
 async function restoreImages() {
   if (galleryCache.isRebuilding || !launcherStore.hasComfyDirectory) return;
   const workingDir = launcherStore.config.workingDir;
@@ -350,16 +363,18 @@ async function restoreImages() {
     const cached = await listOutputImages(workingDir, launcherStore.launchArgs);
     if (workingDir !== launcherStore.config.workingDir) return;
     images.value = cached;
-    void refreshOutputImages(workingDir, launcherStore.launchArgs)
-      .then((latestImages) => {
-        if (workingDir === launcherStore.config.workingDir)
-          images.value = latestImages;
-      })
-      .catch(() => {});
+    void refreshImages();
   } catch {
     if (workingDir === launcherStore.config.workingDir) await loadImages();
   }
 }
+
+watch(
+  () => comfyStore.isGenerating,
+  (generating) => {
+    if (!generating && isViewActive.value) void refreshImages();
+  }
+);
 
 watch(
   () => [launcherStore.config.workingDir, launcherStore.config.args],
@@ -405,7 +420,11 @@ onMounted(async () => {
   await restoreImages();
 });
 
-onActivated(activateView);
+onActivated(() => {
+  if (isViewActive.value) return;
+  void activateView();
+  void refreshImages();
+});
 onDeactivated(deactivateView);
 
 onUnmounted(() => {
