@@ -359,21 +359,64 @@ pub(crate) fn write_sidecars(directory: &Path, stem: &str, metadata: &Value) -> 
         .map_err(|error| error.to_string())
 }
 
+const PREVIEW_SEARCH_PAGES: usize = 10;
+
+fn first_image_url(items: Option<&Vec<Value>>) -> Option<reqwest::Url> {
+    items?
+        .iter()
+        .filter(|item| is_image_item(item))
+        .filter_map(|item| reqwest::Url::parse(item["url"].as_str()?).ok())
+        .find(|url| url.scheme() == "https" && is_civitai_host(url))
+}
+
+/// First still-image sample of a model version. Versions whose embedded samples are
+/// all videos fall back to paging the version's image feed.
+pub(crate) fn preview_image_url(
+    client: &Client,
+    metadata: &Value,
+    api_key: &str,
+) -> Result<Option<reqwest::Url>, String> {
+    if let Some(url) = first_image_url(metadata["images"].as_array()) {
+        return Ok(Some(url));
+    }
+    let Some(model_version_id) = metadata["id"].as_u64() else {
+        return Ok(None);
+    };
+    let mut cursor = None;
+    for _ in 0..PREVIEW_SEARCH_PAGES {
+        let url = model_images_url(&ImageSearch {
+            model_version_id,
+            cursor,
+            nsfw: true,
+            api_key: String::new(),
+        })?;
+        let page = response_json(
+            authorized(client.get(url), api_key)
+                .send()
+                .map_err(|error| error.to_string())?,
+        )?;
+        if let Some(url) = first_image_url(page["items"].as_array()) {
+            return Ok(Some(url));
+        }
+        cursor = match &page["metadata"]["nextCursor"] {
+            Value::String(next) if !next.is_empty() => Some(next.clone()),
+            Value::Number(next) => Some(next.to_string()),
+            _ => return Ok(None),
+        };
+    }
+    Ok(None)
+}
+
 /// Downloads the first image sample of a model version as `<stem>.preview.<ext>`.
 /// Returns `Ok(None)` when the version has no usable image.
 pub(crate) fn download_preview(
     client: &Client,
     metadata: &Value,
+    api_key: &str,
     directory: &Path,
     stem: &str,
 ) -> Result<Option<PathBuf>, String> {
-    let Some(url) = metadata["images"]
-        .as_array()
-        .and_then(|images| images.iter().find(|image| is_image_item(image)))
-        .and_then(|image| image["url"].as_str())
-        .and_then(|url| reqwest::Url::parse(url).ok())
-        .filter(|url| url.scheme() == "https" && is_civitai_host(url))
-    else {
+    let Some(url) = preview_image_url(client, metadata, api_key)? else {
         return Ok(None);
     };
     let extension = preview_extension(&url);
@@ -578,7 +621,7 @@ fn download_blocking(
         .and_then(|value| value.to_str())
         .unwrap_or("model");
     write_sidecars(&directory, stem, &metadata)?;
-    if let Err(error) = download_preview(&client, &metadata, &directory, stem) {
+    if let Err(error) = download_preview(&client, &metadata, &api_key, &directory, stem) {
         eprintln!("Civitai preview unavailable; continuing model download: {error}");
     }
 
@@ -634,8 +677,8 @@ pub async fn download(
 #[cfg(test)]
 mod tests {
     use super::{
-        image_generation_meta, is_civitai_host, is_image_item, model_folder, model_images_url,
-        preview_extension, safe_filename, select_file, ImageSearch,
+        first_image_url, image_generation_meta, is_civitai_host, is_image_item, model_folder,
+        model_images_url, preview_extension, safe_filename, select_file, ImageSearch,
     };
 
     #[test]
@@ -758,6 +801,19 @@ mod tests {
             "type": "image",
             "url": "https://image.civitai.com/video.mp4"
         })));
+    }
+
+    #[test]
+    fn first_image_url_skips_videos() {
+        let items = serde_json::json!([
+            { "type": "video", "url": "https://image.civitai.com/a.mp4" },
+            { "type": "image", "url": "https://example.com/b.jpeg" },
+            { "type": "image", "url": "https://image.civitai.com/c.jpeg" }
+        ]);
+        assert_eq!(
+            first_image_url(items.as_array()).map(|url| url.to_string()),
+            Some("https://image.civitai.com/c.jpeg".into())
+        );
     }
 
     #[test]

@@ -96,7 +96,6 @@ import {
   onModelIndexProgress,
   onModelSyncProgress,
   pickPreviewImageFile,
-  readModelSidecar,
   showModelInFolder,
   syncAllModels,
   type LocalModel,
@@ -104,7 +103,6 @@ import {
   type ModelSyncProgress,
   type SyncAllResult
 } from '@/services/modelManager';
-import { isVideoMedia } from '@/services/civitai';
 import { useComfyStore } from '@/stores/comfyStore';
 import { useModelManagerStore } from '@/stores/modelManagerStore';
 import {
@@ -358,18 +356,9 @@ async function setPreviewFromFile(model: LocalModel) {
 async function setPreviewFromCivitai(model: LocalModel) {
   markBusy(model.id, true);
   try {
-    const sidecar = await readModelSidecar(model.id);
-    const images = Array.isArray(sidecar?.images)
-      ? (sidecar.images as { url?: string; type?: string }[])
-      : [];
-    const sample = images.find((image) => image.url && !isVideoMedia(image));
-    if (!sample?.url) {
-      toast.warning('This model has no Civitai sample images.');
-      return;
-    }
     await setPreview.mutateAsync({
       id: model.id,
-      source: { kind: 'url', url: sample.url }
+      source: { kind: 'civitai', apiKey: await loadCivitaiApiKey() }
     });
     toast.success('Preview fetched from Civitai');
   } catch (error) {

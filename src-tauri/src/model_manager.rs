@@ -237,6 +237,8 @@ pub struct SyncAllResult {
 pub enum PreviewSource {
     Url { url: String },
     LocalPath { path: String },
+    #[serde(rename_all = "camelCase")]
+    Civitai { api_key: String },
 }
 
 #[derive(Default)]
@@ -1507,7 +1509,9 @@ fn sync_blocking(
     civitai::write_sidecars(&directory, &stem, &metadata)?;
     if model.preview_path.is_none() {
         match civitai::client()
-            .and_then(|client| civitai::download_preview(&client, &metadata, &directory, &stem))
+            .and_then(|client| {
+                civitai::download_preview(&client, &metadata, api_key, &directory, &stem)
+            })
         {
             Ok(Some(preview)) => {
                 model.preview_modified_ms = file_modified_ms(&preview);
@@ -2052,6 +2056,23 @@ fn image_extension(bytes: &[u8]) -> Result<&'static str, String> {
     })
 }
 
+fn download_preview_bytes(
+    client: &reqwest::blocking::Client,
+    url: reqwest::Url,
+) -> Result<Vec<u8>, String> {
+    let response = client.get(url).send().map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Preview download failed with {}",
+            response.status()
+        ));
+    }
+    Ok(response
+        .bytes()
+        .map_err(|error| error.to_string())?
+        .to_vec())
+}
+
 #[tauri::command]
 pub async fn set_model_preview(
     id: String,
@@ -2068,20 +2089,18 @@ pub async fn set_model_preview(
                 if parsed.scheme() != "https" || !civitai::is_civitai_host(&parsed) {
                     return Err("Preview images can only be fetched from civitai.com.".into());
                 }
-                let response = civitai::client()?
-                    .get(parsed)
-                    .send()
-                    .map_err(|error| error.to_string())?;
-                if !response.status().is_success() {
-                    return Err(format!(
-                        "Preview download failed with {}",
-                        response.status()
-                    ));
-                }
-                response
-                    .bytes()
-                    .map_err(|error| error.to_string())?
-                    .to_vec()
+                download_preview_bytes(&civitai::client()?, parsed)?
+            }
+            PreviewSource::Civitai { api_key } => {
+                let metadata = model
+                    .sidecar
+                    .as_deref()
+                    .and_then(|sidecar| read_sidecar_value(Path::new(sidecar)))
+                    .ok_or("This model has no Civitai metadata. Sync it first.")?;
+                let client = civitai::client()?;
+                let url = civitai::preview_image_url(&client, &metadata, &api_key)?
+                    .ok_or("This model has no Civitai sample images.")?;
+                download_preview_bytes(&client, url)?
             }
             PreviewSource::LocalPath { path } => {
                 fs::read(clean_path(&path)).map_err(|error| error.to_string())?
