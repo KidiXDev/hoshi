@@ -257,6 +257,42 @@ pub(crate) fn hide_command_window(command: &mut Command) {
 #[cfg(not(windows))]
 pub(crate) fn hide_command_window(_command: &mut Command) {}
 
+#[cfg(windows)]
+fn close_with_app(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &raw const limits as *const std::ffi::c_void,
+            std::mem::size_of_val(&limits) as u32,
+        )
+        .ok()?;
+        Some(job.0 as usize)
+    });
+    if let Some(job) = job {
+        unsafe {
+            let _ = AssignProcessToJobObject(HANDLE(*job as *mut _), HANDLE(child.as_raw_handle()));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn close_with_app(_child: &Child) {}
+
 pub(crate) fn kill_process_tree(child: &mut Child) -> std::io::Result<()> {
     if cfg!(windows) {
         let mut taskkill = Command::new("taskkill");
@@ -436,6 +472,7 @@ impl ProcessManager {
             )
         })?;
 
+        close_with_app(&child);
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 

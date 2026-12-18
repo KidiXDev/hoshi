@@ -40,6 +40,7 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Dxgi",
   "Win32_Security",
   "Win32_Security_Cryptography",
+  "Win32_System_JobObjects",
 ] }
 
 # Hot codec/hash crates are unusably slow unoptimized (SHA-256 ~65 MiB/s vs

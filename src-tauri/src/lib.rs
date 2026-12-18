@@ -526,6 +526,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                let _ = app.state::<ProcessManager>().stop(app.clone(), false);
                 character_data::rebuild::stop();
                 app.state::<download_manager::DownloadManager>()
                     .suspend_all(app, std::time::Duration::from_secs(5));
