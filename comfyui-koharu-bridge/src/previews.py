@@ -56,18 +56,6 @@ def find_model_preview(category: str, filename: str) -> str | None:
                     p = os.path.join(preview_dir, base_name + ext)
                     if os.path.exists(p) and os.path.isfile(p):
                         return p
-
-            try:
-                for item in os.listdir(dir_name):
-                    if item.lower().startswith(base_name.lower()) and any(
-                        item.lower().endswith(ext)
-                        for ext in [".png", ".jpg", ".jpeg", ".webp"]
-                    ):
-                        candidate = os.path.join(dir_name, item)
-                        if os.path.isfile(candidate):
-                            return candidate
-            except Exception:
-                pass
         except Exception:
             continue
     return None
