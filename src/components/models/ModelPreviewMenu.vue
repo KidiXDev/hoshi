@@ -3,6 +3,7 @@
  * "Set / replace preview" dropdown: from a local image file, or from a Civitai
  * sample URL supplied by the host (the current carousel image, for instance).
  */
+import { ref } from 'vue';
 import {
   ChevronDown,
   CloudDownload,
@@ -11,6 +12,7 @@ import {
   Loader2
 } from '@lucide/vue';
 import { toast } from 'vue-sonner';
+import OutputImagePickerDialog from '@/components/common/OutputImagePickerDialog.vue';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -29,6 +31,7 @@ const props = defineProps<{
 }>();
 
 const previewMutation = useSetModelPreviewMutation();
+const isPickerOpen = ref(false);
 
 async function fromFile() {
   const path = await pickPreviewImageFile(props.model.path);
@@ -72,12 +75,18 @@ async function apply(
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="w-60">
-      <DropdownMenuItem @click="fromFile">
-        <FolderOpen /> From image file…
+      <DropdownMenuItem @click="isPickerOpen = true">
+        <FolderOpen /> From image…
       </DropdownMenuItem>
       <DropdownMenuItem :disabled="!sampleUrl" @click="fromSample">
         <CloudDownload /> {{ sampleLabel ?? 'From Civitai sample' }}
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
+
+  <OutputImagePickerDialog
+    v-model:open="isPickerOpen"
+    @select="(image) => apply({ kind: 'localPath', path: image.path })"
+    @browse="fromFile"
+  />
 </template>

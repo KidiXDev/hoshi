@@ -38,6 +38,7 @@ import PageLayout from '@/components/layout/PageLayout.vue';
 import NoticeBanner from '@/components/layout/NoticeBanner.vue';
 import FilterField from '@/components/common/FilterField.vue';
 import FilterPopover from '@/components/common/FilterPopover.vue';
+import OutputImagePickerDialog from '@/components/common/OutputImagePickerDialog.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -336,9 +337,20 @@ async function syncModel(model: LocalModel) {
   }
 }
 
+const previewPickerModel = ref<LocalModel | null>(null);
+const isPreviewPickerOpen = ref(false);
+
+function openPreviewPicker(model: LocalModel) {
+  previewPickerModel.value = model;
+  isPreviewPickerOpen.value = true;
+}
+
 async function setPreviewFromFile(model: LocalModel) {
   const path = await pickPreviewImageFile(model.path);
-  if (!path) return;
+  if (path) await setPreviewFromPath(model, path);
+}
+
+async function setPreviewFromPath(model: LocalModel, path: string) {
   markBusy(model.id, true);
   try {
     await setPreview.mutateAsync({
@@ -1136,9 +1148,9 @@ onUnmounted(() => {
               </ContextMenuItem>
               <ContextMenuItem
                 :disabled="isBusy(model)"
-                @select="setPreviewFromFile(model)"
+                @select="openPreviewPicker(model)"
               >
-                <ImageIcon /> Set preview from file…
+                <ImageIcon /> Set preview…
               </ContextMenuItem>
               <ContextMenuItem
                 :disabled="isBusy(model) || !model.civitai"
@@ -1282,6 +1294,16 @@ onUnmounted(() => {
       :status="importStatus"
       @cancel="cancelImport"
       @close="closeImport"
+    />
+
+    <OutputImagePickerDialog
+      v-model:open="isPreviewPickerOpen"
+      @select="
+        (image) =>
+          previewPickerModel &&
+          setPreviewFromPath(previewPickerModel, image.path)
+      "
+      @browse="previewPickerModel && setPreviewFromFile(previewPickerModel)"
     />
   </PageLayout>
 </template>
