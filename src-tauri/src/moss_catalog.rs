@@ -1,19 +1,26 @@
 use flate2::read::GzDecoder;
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, LINK};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager};
 
 const DATASET_URL: &str =
     "https://huggingface.co/datasets/hide1/MOSS-Image-Character-Catalog/resolve/main";
+const HF_API_URL: &str = "https://huggingface.co/api/datasets/hide1/MOSS-Image-Character-Catalog";
+const LFS_BATCH_URL: &str =
+    "https://huggingface.co/datasets/hide1/MOSS-Image-Character-Catalog.git/info/lfs/objects/batch";
 const CATALOG_FILE: &str = "catalog.json.gz";
 const CATEGORIES_FILE: &str = "style-categories.json";
 const REFRESH_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -168,15 +175,19 @@ fn client() -> Result<&'static Client, String> {
         .map_err(Clone::clone)
 }
 
-fn fetch(path: &str) -> Result<Vec<u8>, String> {
-    let response = client()?
-        .get(format!("{DATASET_URL}/{path}"))
-        .send()
-        .map_err(|e| e.to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("Hugging Face returned {status} for {path}"));
+fn checked(response: reqwest::Result<Response>, what: &str) -> Result<Response, String> {
+    let response = response.map_err(|e| format!("{what}: {e}"))?;
+    match response.status() {
+        status if status.is_success() => Ok(response),
+        StatusCode::TOO_MANY_REQUESTS => Err(format!(
+            "Hugging Face rate limit reached while fetching {what}. Wait a few minutes and try again."
+        )),
+        status => Err(format!("Hugging Face returned {status} for {what}")),
     }
+}
+
+fn fetch(path: &str) -> Result<Vec<u8>, String> {
+    let response = checked(client()?.get(format!("{DATASET_URL}/{path}")).send(), path)?;
     Ok(response.bytes().map_err(|e| e.to_string())?.to_vec())
 }
 
@@ -460,6 +471,304 @@ pub async fn moss_catalog_facets(
     .map_err(|e| e.to_string())?
 }
 
+// Local dataset
+const DATASET_DIR_KEY: &str = "moss_catalog_dataset_dir";
+const DATASET_ROOT_FILES: [&str; 4] = [CATALOG_FILE, CATEGORIES_FILE, "LICENSE", "NOTICE.md"];
+const DOWNLOAD_WORKERS: usize = 32;
+const TREE_PAGE_SIZE: usize = 1000;
+const LFS_BATCH_SIZE: usize = 500;
+const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
+
+static DATASET_DIR: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
+static DOWNLOAD: Mutex<DownloadProgress> = Mutex::new(DownloadProgress {
+    running: false,
+    done: 0,
+    total: 0,
+    failed: 0,
+    error: None,
+});
+static CANCEL_DOWNLOAD: AtomicBool = AtomicBool::new(false);
+
+#[derive(Serialize, Clone)]
+pub struct DownloadProgress {
+    running: bool,
+    done: usize,
+    total: usize,
+    failed: usize,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TreeFile {
+    path: String,
+    lfs: Option<LfsPointer>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct LfsPointer {
+    oid: String,
+    size: u64,
+}
+
+#[derive(Deserialize)]
+struct LfsBatch {
+    objects: Vec<LfsObject>,
+}
+
+#[derive(Deserialize)]
+struct LfsObject {
+    oid: String,
+    actions: Option<LfsActions>,
+}
+
+#[derive(Deserialize)]
+struct LfsActions {
+    download: LfsLink,
+}
+
+#[derive(Deserialize)]
+struct LfsLink {
+    href: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatasetStatus {
+    dir: Option<PathBuf>,
+    download: DownloadProgress,
+}
+
+fn download_progress() -> std::sync::MutexGuard<'static, DownloadProgress> {
+    DOWNLOAD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn dataset_dir(app: &AppHandle) -> Option<PathBuf> {
+    DATASET_DIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(|| {
+            crate::app_data::load_app_data_entry(app, "config", DATASET_DIR_KEY)
+                .ok()
+                .flatten()
+                .and_then(|value| value.as_str().map(PathBuf::from))
+        })
+        .clone()
+}
+
+fn dataset_paths(entries: &[MossEntry]) -> HashSet<String> {
+    ["images", "thumbnails"]
+        .into_iter()
+        .flat_map(|folder| {
+            entries.iter().map(move |entry| {
+                let shard = entry.id.get(..2).unwrap_or_default();
+                format!("{folder}/{shard}/{}.webp", entry.id)
+            })
+        })
+        .filter(|path| is_media_path(path))
+        .collect()
+}
+
+fn write_dataset_file(dir: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
+    let target = dir.join(path);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let partial = dir.join(format!("{path}.part"));
+    fs::write(&partial, bytes)
+        .and_then(|()| fs::rename(&partial, &target))
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+fn next_link(link: &str) -> Option<String> {
+    link.split(',')
+        .find(|part| part.contains("rel=\"next\""))?
+        .split(['<', '>'])
+        .nth(1)
+        .map(str::to_owned)
+}
+
+fn lfs_download_urls(files: &[TreeFile]) -> Result<HashMap<String, String>, String> {
+    let objects: Vec<&LfsPointer> = files.iter().filter_map(|file| file.lfs.as_ref()).collect();
+    let body = serde_json::json!({
+        "operation": "download",
+        "transfers": ["basic"],
+        "objects": objects,
+    });
+    let request = client()?
+        .post(LFS_BATCH_URL)
+        .header(ACCEPT, LFS_MEDIA_TYPE)
+        .header(CONTENT_TYPE, LFS_MEDIA_TYPE)
+        .body(body.to_string())
+        .send();
+    let batch: LfsBatch = checked(request, "the download links")?
+        .json()
+        .map_err(|e| e.to_string())?;
+    Ok(batch
+        .objects
+        .into_iter()
+        .filter_map(|object| Some((object.oid, object.actions?.download.href)))
+        .collect())
+}
+
+fn download_lfs_file(
+    dir: &Path,
+    file: &TreeFile,
+    urls: &HashMap<String, String>,
+) -> Result<(), String> {
+    let Some((lfs, url)) = file
+        .lfs
+        .as_ref()
+        .and_then(|lfs| Some((lfs, urls.get(&lfs.oid)?)))
+    else {
+        return Err(format!("{}: no download link", file.path));
+    };
+    let bytes = checked(client()?.get(url).send(), &file.path)?
+        .bytes()
+        .map_err(|e| format!("{}: {e}", file.path))?;
+    if hex::encode(Sha256::digest(&bytes)) != lfs.oid {
+        return Err(format!("{}: checksum mismatch", file.path));
+    }
+    write_dataset_file(dir, &file.path, &bytes)
+}
+
+fn download_page(dir: &Path, files: &[TreeFile]) -> Result<(), String> {
+    let urls = lfs_download_urls(files)?;
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..DOWNLOAD_WORKERS {
+            scope.spawn(|| {
+                while !CANCEL_DOWNLOAD.load(Ordering::Relaxed) {
+                    let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    let result = download_lfs_file(dir, file, &urls);
+                    let mut progress = download_progress();
+                    progress.done += 1;
+                    if let Err(error) = result {
+                        progress.failed += 1;
+                        progress.error = Some(error);
+                    }
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
+fn download_dataset(app: &AppHandle, dir: &Path) -> Result<(), String> {
+    for name in DATASET_ROOT_FILES {
+        write_dataset_file(dir, name, &fetch(name)?)?;
+    }
+    let catalog = load_catalog(app, false)?;
+    let wanted = dataset_paths(&catalog.entries);
+    let present = wanted
+        .iter()
+        .filter(|path| dir.join(path).is_file())
+        .count();
+    {
+        let mut progress = download_progress();
+        progress.total = wanted.len();
+        progress.done = present;
+    }
+    for folder in ["images", "thumbnails"] {
+        let mut page = Some(format!(
+            "{HF_API_URL}/tree/main/{folder}?recursive=true&limit={TREE_PAGE_SIZE}"
+        ));
+        while let Some(url) = page.take() {
+            if CANCEL_DOWNLOAD.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let response = checked(client()?.get(&url).send(), "the file list")?;
+            page = response
+                .headers()
+                .get(LINK)
+                .and_then(|value| value.to_str().ok())
+                .and_then(next_link);
+            let listed: Vec<TreeFile> = response.json().map_err(|e| e.to_string())?;
+            let missing: Vec<TreeFile> = listed
+                .into_iter()
+                .filter(|file| {
+                    file.lfs.is_some()
+                        && wanted.contains(&file.path)
+                        && !dir.join(&file.path).is_file()
+                })
+                .collect();
+            for batch in missing.chunks(LFS_BATCH_SIZE) {
+                download_page(dir, batch)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn moss_catalog_dataset_status(app_handle: AppHandle) -> DatasetStatus {
+    DatasetStatus {
+        dir: dataset_dir(&app_handle),
+        download: download_progress().clone(),
+    }
+}
+
+#[tauri::command(async)]
+pub fn moss_catalog_set_dataset_dir(
+    app_handle: AppHandle,
+    dir: Option<String>,
+) -> Result<(), String> {
+    if download_progress().running {
+        return Err("Stop the dataset download before changing the folder.".into());
+    }
+    let dir = dir
+        .map(|dir| PathBuf::from(dir.trim().trim_matches('"')))
+        .filter(|dir| !dir.as_os_str().is_empty());
+    if let Some(dir) = &dir {
+        if !dir.is_absolute() {
+            return Err("Choose an absolute folder path.".into());
+        }
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    crate::app_data::save_app_data_entry(
+        &app_handle,
+        "config",
+        DATASET_DIR_KEY,
+        serde_json::json!(dir),
+    )?;
+    *DATASET_DIR.lock().unwrap_or_else(PoisonError::into_inner) = Some(dir);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn moss_catalog_download_dataset(app_handle: AppHandle) -> Result<(), String> {
+    let dir = dataset_dir(&app_handle).ok_or("Choose a dataset folder first.")?;
+    {
+        let mut progress = download_progress();
+        if progress.running {
+            return Err("The dataset is already downloading.".into());
+        }
+        *progress = DownloadProgress {
+            running: true,
+            done: 0,
+            total: 0,
+            failed: 0,
+            error: None,
+        };
+    }
+    CANCEL_DOWNLOAD.store(false, Ordering::Relaxed);
+    std::thread::spawn(move || {
+        let result = download_dataset(&app_handle, &dir);
+        let mut progress = download_progress();
+        progress.running = false;
+        if let Err(error) = result {
+            progress.error = Some(error);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn moss_catalog_cancel_download() {
+    CANCEL_DOWNLOAD.store(true, Ordering::Relaxed);
+}
+
 // Image proxy
 fn is_media_path(path: &str) -> bool {
     let mut parts = path.split('/');
@@ -480,10 +789,13 @@ fn is_media_path(path: &str) -> bool {
         && id.starts_with(shard)
 }
 
-pub fn media(path: &str) -> Option<(Vec<u8>, String)> {
-    is_media_path(path)
-        .then(|| fetch(path).ok())
-        .flatten()
+pub fn media(app: &AppHandle, path: &str) -> Option<(Vec<u8>, String)> {
+    if !is_media_path(path) {
+        return None;
+    }
+    dataset_dir(app)
+        .and_then(|dir| fs::read(dir.join(path)).ok())
+        .or_else(|| fetch(path).ok())
         .map(|bytes| (bytes, "image/webp".to_string()))
 }
 
@@ -569,6 +881,32 @@ mod tests {
         };
         let page = search(&catalog, &query);
         assert_eq!((page.total, page.pages, names(&page)), (5, 3, vec!["c0"]));
+    }
+
+    #[test]
+    fn lists_dataset_files_and_skips_unsafe_ids() {
+        let mut catalog = catalog(vec![entry("a", "character", 1), entry("b", "character", 1)]);
+        catalog.entries[0].id = "89bd1748a67b5fce996a823d2f784cfb".into();
+        catalog.entries[1].id = "../../evil".into();
+        let mut paths: Vec<String> = dataset_paths(&catalog.entries).into_iter().collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "images/89/89bd1748a67b5fce996a823d2f784cfb.webp",
+                "thumbnails/89/89bd1748a67b5fce996a823d2f784cfb.webp"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_next_page_from_link_header() {
+        let link = r#"<https://hf.co/api/tree?limit=1000&cursor=abc%3D>; rel="next""#;
+        assert_eq!(
+            next_link(link).as_deref(),
+            Some("https://hf.co/api/tree?limit=1000&cursor=abc%3D")
+        );
+        assert_eq!(next_link(r#"<https://hf.co/a>; rel="prev""#), None);
     }
 
     #[test]

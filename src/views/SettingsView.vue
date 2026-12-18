@@ -2,6 +2,7 @@
 import BooruSettings from '@/components/settings/BooruSettings.vue';
 import AiSettings from '@/components/settings/AiSettings.vue';
 import CharacterHelperSettings from '@/components/settings/CharacterHelperSettings.vue';
+import MossCatalogSettings from '@/components/settings/MossCatalogSettings.vue';
 import SystemInfoSettings from '@/components/settings/SystemInfoSettings.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useDebounceFn } from '@vueuse/core';
@@ -23,6 +24,7 @@ import {
   Globe,
   HardDrive,
   Image as ImageIcon,
+  Images,
   Info,
   KeyRound,
   Loader2,
@@ -104,6 +106,7 @@ const tabs = [
   { id: 'civitai', label: 'Civitai', icon: KeyRound },
   { id: 'ai', label: 'AI assistant', icon: Bot },
   { id: 'character', label: 'Character Helper', icon: Dices },
+  { id: 'moss', label: 'MOSS Catalog', icon: Images },
   { id: 'general', label: 'General', icon: AppWindow },
   { id: 'system', label: 'System Information', icon: MonitorCog }
 ] as const;
@@ -1096,6 +1099,9 @@ void loadCacheStats();
 
           <!-- Character Helper -->
           <CharacterHelperSettings v-if="activeTab === 'character'" />
+
+          <!-- MOSS Catalog -->
+          <MossCatalogSettings v-if="activeTab === 'moss'" />
 
           <!-- System information -->
           <SystemInfoSettings v-if="activeTab === 'system'" />

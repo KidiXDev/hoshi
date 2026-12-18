@@ -392,10 +392,11 @@ pub fn run() {
         )
         .register_asynchronous_uri_scheme_protocol(
             "koharu-moss",
-            move |_context, request, responder| {
+            move |context, request, responder| {
                 let path = request.uri().path().trim_matches('/').to_string();
+                let app = context.app_handle().clone();
                 respond_in_background(responder, "public, max-age=2592000, immutable", move || {
-                    moss_catalog::media(&path)
+                    moss_catalog::media(&app, &path)
                 });
             },
         )
@@ -511,6 +512,10 @@ pub fn run() {
             animadex::animadex_request,
             moss_catalog::moss_catalog_search,
             moss_catalog::moss_catalog_facets,
+            moss_catalog::moss_catalog_dataset_status,
+            moss_catalog::moss_catalog_set_dataset_dir,
+            moss_catalog::moss_catalog_download_dataset,
+            moss_catalog::moss_catalog_cancel_download,
             character_data::character_data_fields,
             character_data::character_data_autocomplete,
             character_data::character_data_suggest,
