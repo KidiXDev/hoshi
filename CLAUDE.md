@@ -7,7 +7,7 @@ Hoshi (codename Koharu): a Tauri v2 (Rust) + Vue 3 desktop frontend for ComfyUI,
 ## Naming
 
 - **Hoshi** = brand, only for text a user reads. Frontend: `BRAND_NAME` / `REPO_SLUG` / `REPO_URL` from `src/lib/brand.ts`. Rust: `app_handle.package_info().name` (from `productName` in `tauri.conf.json`). Never hard-code the brand string elsewhere.
-- **Koharu** = codename, for every machine-facing identifier: package/crate names, Tauri identifier, URI schemes (`koharu-image`, `koharu-model`, `koharu-library`), bridge endpoints (`/koharu/*`), `comfyui-koharu-bridge`, postMessage channel `koharu-workspace`, user agents, temp dirs, client IDs. These are literal strings and must stay identical across TS, Rust and Python.
+- **Koharu** = codename, for every machine-facing identifier: package/crate names, Tauri identifier, URI schemes (`koharu-image`, `koharu-model`, `koharu-library`, `koharu-chat`), bridge endpoints (`/koharu/*`), `comfyui-koharu-bridge`, postMessage channel `koharu-workspace`, user agents, temp dirs, client IDs. These are literal strings and must stay identical across TS, Rust and Python.
 - Third-party code, data sources and required custom nodes are listed with their licences in `THIRD_PARTY_NOTICES.md`, which ships next to the exe through `bundle.resources` and the portable zip step in `release.yml`. Update it whenever you add one.
 - Rebrand checklist: `src/lib/brand.ts`, `productName` + `mainBinaryName` + window `title` in `src-tauri/tauri.conf.json`, names in `.github/workflows/release.yml`, `README.md`, `src/assets/app-logo.png`.
 
@@ -61,6 +61,8 @@ Vue frontend (src/)  ──Tauri invoke/events──▶  Rust backend (src-tauri
   - `wildcards.rs`: reads `wildcards/**/*.txt` from the app config dir. `__name__` tokens are expanded from the seed in `prepareWorkflowForQueue`.
   - `character_data/`: Character Helper, a Rust port of ComfyUI-Character-Helper's tag DB for usual look, autocomplete and dice. Nothing is bundled. The user builds the database once, and every command errors until `character_helper/data/` exists in the app config. `rebuild.rs` runs the embedded `python/character_db_build.py` with ComfyUI's Python against the user-editable, commented `field_rules.jsonc` and `build_settings.jsonc` it writes to `character_helper/` (defaults are the upstream rules). Downloads go to `<chosen folder>/character-helper-build/`, which is deleted after a successful build. Client in `src/services/characterData.ts`, shared state in `characterHelperStore`, assistant tools in `characterDataTools.ts`.
   - `app_data.rs`.
+  - `chat_images.rs`: AI chat image attachments, stored once as sealed files in the app config `chat_images/` folder and served through `koharu-chat`. Messages keep only the URL (`src/services/chatImages.ts`).
+  - `http_client.rs`: `shared()` builds one reusable blocking reqwest client per call site. Never build a client per request.
   - `comfy_paths.rs`: the one place that resolves the ComfyUI root (direct or portable `ComfyUI/` layout) and `--base-directory`/`--output-directory`.
   - `download_manager.rs`.
   - `dropped_files.rs`: Windows-only WebView2 bridge that returns real paths for files dropped from Explorer.
