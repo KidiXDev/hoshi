@@ -458,7 +458,7 @@ function openCreateCharacterFromAnimadex() {
                   </Button>
                 </div>
                 <div
-                  class="border-primary/30 bg-primary/5 text-foreground rounded-lg border px-3 py-2.5 font-mono text-sm leading-relaxed break-words select-text"
+                  class="border-primary/30 bg-primary/5 text-foreground rounded-lg border px-3 py-2.5 font-mono text-sm leading-relaxed wrap-break-word select-text"
                 >
                   {{ triggerPrompt }}
                 </div>
@@ -539,7 +539,7 @@ function openCreateCharacterFromAnimadex() {
                   </Button>
                 </div>
                 <div
-                  class="border-border/60 bg-muted/30 text-muted-foreground max-h-32 overflow-y-auto rounded-lg border px-3 py-2.5 font-mono text-xs leading-relaxed break-words select-text"
+                  class="border-border/60 bg-muted/30 text-muted-foreground max-h-32 overflow-y-auto rounded-lg border px-3 py-2.5 font-mono text-xs leading-relaxed wrap-break-word select-text"
                 >
                   {{ combinedPromptText }}
                 </div>
