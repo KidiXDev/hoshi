@@ -73,6 +73,7 @@ const HASH_BUFFER: usize = 8 * 1024 * 1024;
 const HASH_PIPELINE_DEPTH: usize = 3;
 const MAX_SUGGESTED_WORDS: usize = 24;
 const SYNC_SPACING: Duration = Duration::from_millis(250);
+const SYNC_PERSIST_EVERY: usize = 25;
 const THUMBNAIL_VERSION: &str = "v2";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -166,7 +167,7 @@ pub struct LocalModelsIndex {
     pub scanned_at_ms: u64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IndexFile {
     version: u32,
@@ -174,6 +175,17 @@ struct IndexFile {
     roots: Vec<CategoryRoot>,
     models: Vec<LocalModel>,
     warnings: Vec<String>,
+    scanned_at_ms: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IndexFileRef<'a> {
+    version: u32,
+    comfy_root: String,
+    roots: &'a [CategoryRoot],
+    models: Vec<&'a LocalModel>,
+    warnings: &'a [String],
     scanned_at_ms: u64,
 }
 
@@ -257,6 +269,7 @@ pub struct ModelIndex {
     thumbnails_in_flight: Arc<(Mutex<HashSet<String>>, Condvar)>,
     scan_lock: Arc<Mutex<()>>,
     cancel_sync: Arc<AtomicBool>,
+    persist_paused: Arc<AtomicBool>,
 }
 
 impl Default for ModelIndex {
@@ -267,6 +280,7 @@ impl Default for ModelIndex {
             thumbnails_in_flight: Arc::new((Mutex::new(HashSet::new()), Condvar::new())),
             scan_lock: Arc::default(),
             cancel_sync: Arc::new(AtomicBool::new(false)),
+            persist_paused: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -356,30 +370,35 @@ impl ModelIndex {
     }
 
     fn persist(&self) -> Result<(), String> {
+        if self.persist_paused.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.write_index()
+    }
+
+    fn write_index(&self) -> Result<(), String> {
         let Some(path) = self.index_path() else {
             return Ok(());
         };
-        let file = {
+        let bytes = {
             let state = self.state.read().map_err(lock_error)?;
             let Some(comfy_root) = &state.comfy_root else {
                 return Ok(());
             };
-            IndexFile {
+            serde_json::to_vec(&IndexFileRef {
                 version: INDEX_VERSION,
                 comfy_root: comfy_root.to_string_lossy().into_owned(),
-                roots: state.roots.clone(),
-                models: state.models.values().cloned().collect(),
-                warnings: state.warnings.clone(),
+                roots: &state.roots,
+                models: state.models.values().collect(),
+                warnings: &state.warnings,
                 scanned_at_ms: state.scanned_at_ms,
-            }
+            })
+            .map_err(|error| error.to_string())?
         };
-        let bytes = serde_json::to_vec(&file).map_err(|error| error.to_string())?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, bytes).map_err(|error| error.to_string())?;
-        fs::rename(&tmp, &path).map_err(|error| error.to_string())
+        crate::app_data::write_atomic(&path, &bytes)
     }
 
     fn load_disk_index(&self, comfy_root: &Path) -> Option<()> {
@@ -1667,6 +1686,7 @@ pub async fn sync_all_models(
             .collect();
         let total = targets.len();
         let mut result = SyncAllResult::default();
+        index.persist_paused.store(true, Ordering::Relaxed);
         let emit = |stage: &'static str, processed: usize, current: &str, error: Option<String>| {
             let _ = app_handle.emit(
                 "model-sync-progress",
@@ -1714,8 +1734,13 @@ pub async fn sync_all_models(
                     }
                 }
             }
+            if (position + 1) % SYNC_PERSIST_EVERY == 0 {
+                let _ = index.write_index();
+            }
             std::thread::sleep(SYNC_SPACING);
         }
+        index.persist_paused.store(false, Ordering::Relaxed);
+        index.write_index()?;
         emit("done", total, "", None);
         Ok(result)
     })
