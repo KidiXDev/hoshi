@@ -12,6 +12,7 @@ import {
   shallowRef,
   watch
 } from 'vue';
+import { refDebounced } from '@vueuse/core';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { invoke } from '@tauri-apps/api/core';
 import { formatFileSize } from '@/utils/formatters';
@@ -157,12 +158,14 @@ const GRID_GAP = 12;
 const CARD_ASPECT_RATIO = 4 / 3;
 const CARD_FOOTER_HEIGHT = 52;
 const OVERSCAN_ROWS = 6;
+const SEARCH_DEBOUNCE_MS = 200;
 const launcherStore = useLauncherStore();
 const galleryCache = useGalleryCacheStore();
 const comfyStore = useComfyStore();
 
 const images = shallowRef<OutputImage[]>([]);
 const query = ref('');
+const debouncedQuery = refDebounced(query, SEARCH_DEBOUNCE_MS);
 const sortBy = ref<
   'date-desc' | 'date-asc' | 'name-asc' | 'name-desc' | 'size-desc' | 'size-asc'
 >('date-desc');
@@ -190,7 +193,7 @@ const availableSubfolders = computed<string[]>(() => {
 });
 
 const filteredImages = computed<OutputImage[]>(() => {
-  const search = query.value.trim().toLowerCase();
+  const search = debouncedQuery.value.trim().toLowerCase();
   const folder = selectedSubfolder.value;
 
   let result = images.value;
@@ -312,7 +315,7 @@ async function openLocalPath(path?: string) {
   }
 }
 
-watch([query, selectedSubfolder, sortBy], () => {
+watch([debouncedQuery, selectedSubfolder, sortBy], () => {
   savedScrollTop = 0;
   scrollViewport.value?.scrollTo({ top: 0 });
 });
