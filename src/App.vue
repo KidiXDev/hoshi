@@ -157,7 +157,7 @@ onUnmounted(() => {
             <RouterView v-slot="{ Component }">
               <KeepAlive
                 include="BooruGalleryView,CivitaiBrowserView,CivitaiModelDetailView,ImageViewerView,UpscalerView,RemoveBackgroundView,FaceDetailerView,AnimadexExploreView,MossCatalogView,DanbooruWikiView,ModelManagerView"
-                :max="10"
+                :max="3"
               >
                 <component :is="Component" />
               </KeepAlive>
