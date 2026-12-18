@@ -63,6 +63,7 @@ pub struct NewDownload {
 
 #[derive(Default)]
 struct JobControl {
+    model_path: String,
     cancelled: AtomicBool,
     paused: AtomicBool,
     suspended: AtomicBool,
@@ -153,11 +154,43 @@ fn is_expired_link(status: StatusCode) -> bool {
     matches!(status.as_u16(), 400 | 401 | 403 | 404 | 410)
 }
 
-fn is_being_written(records: &[DownloadRecord], model_path: &str) -> bool {
-    records.iter().any(|record| {
-        record.model_path == model_path
-            && matches!(record.status.as_str(), "active" | "waiting" | "paused")
-    })
+fn is_being_written(inner: &Inner, model_path: &str) -> bool {
+    inner.jobs.values().any(|job| job.model_path == model_path)
+        || inner.records.iter().any(|record| {
+            record.model_path == model_path
+                && matches!(record.status.as_str(), "active" | "waiting" | "paused")
+        })
+}
+
+fn open_partial(
+    partial_path: &Path,
+    completed: u64,
+    hasher: &mut Sha256,
+    buffer: &mut [u8],
+) -> Result<File, String> {
+    if completed > 0 {
+        let mut partial = File::open(partial_path)
+            .map_err(|e| e.to_string())?
+            .take(completed);
+        loop {
+            let read = partial.read(buffer).map_err(|e| e.to_string())?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(completed == 0)
+        .open(partial_path)
+        .map_err(|e| e.to_string())?;
+    if completed > 0 {
+        file.seek(SeekFrom::Start(completed))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(file)
 }
 
 fn request_from(client: &Client, url: &str, offset: u64) -> Result<Response, String> {
@@ -214,7 +247,10 @@ impl DownloadManager {
             if inner.suspended || inner.jobs.contains_key(&record.gid) {
                 return;
             }
-            let control = Arc::new(JobControl::default());
+            let control = Arc::new(JobControl {
+                model_path: record.model_path.clone(),
+                ..JobControl::default()
+            });
             control
                 .paused
                 .store(record.status == "paused", Ordering::Relaxed);
@@ -300,29 +336,8 @@ impl DownloadManager {
             .unwrap_or(0);
         let mut response = Some(first);
         let mut hasher = Sha256::new();
-        let mut buffer = [0_u8; 256 * 1024];
-        if completed > 0 {
-            let mut partial = File::open(&partial_path)
-                .map_err(|e| e.to_string())?
-                .take(completed);
-            loop {
-                let read = partial.read(&mut buffer).map_err(|e| e.to_string())?;
-                if read == 0 {
-                    break;
-                }
-                hasher.update(&buffer[..read]);
-            }
-        }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(completed == 0)
-            .open(&partial_path)
-            .map_err(|e| e.to_string())?;
-        if completed > 0 {
-            file.seek(SeekFrom::Start(completed))
-                .map_err(|e| e.to_string())?;
-        }
+        let mut buffer = vec![0_u8; 256 * 1024];
+        let mut file = open_partial(&partial_path, completed, &mut hasher, &mut buffer)?;
         self.update_record(
             app,
             &record.gid,
@@ -475,7 +490,7 @@ impl DownloadManager {
                 }
             }
             let model_path = download.model_path.to_string_lossy().to_string();
-            if is_being_written(&inner.records, &model_path) {
+            if is_being_written(&inner, &model_path) {
                 return Err(format!("Another download is already writing {model_path}."));
             }
             let created_at = SystemTime::now()
@@ -575,7 +590,7 @@ impl DownloadManager {
             if Path::new(&model_path).exists() {
                 return Err(format!("Model already exists: {model_path}"));
             }
-            if is_being_written(&inner.records, &model_path) {
+            if is_being_written(&inner, &model_path) {
                 return Err(format!("Another download is already writing {model_path}."));
             }
             let record = &mut inner.records[index];
@@ -777,8 +792,70 @@ pub async fn download_url(
 
 #[cfg(test)]
 mod tests {
-    use super::{cleanup_files, content_range_total, validated_url_download};
+    use super::{cleanup_files, content_range_total, open_partial, request_from, validated_url_download};
+    use sha2::{Digest, Sha256};
     use std::fs;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn resumes_from_partial_file_with_range_request() {
+        let full: Vec<u8> = (0..300_000_u32).map(|i| (i % 251) as u8).collect();
+        let half = full.len() / 2;
+        let partial =
+            std::env::temp_dir().join(format!("koharu-resume-{}.part", std::process::id()));
+        fs::write(&partial, &full[..half]).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model", listener.local_addr().unwrap());
+        let rest = full[half..].to_vec();
+        let total = full.len();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            let read = stream.read(&mut request).unwrap();
+            let head = String::from_utf8_lossy(&request[..read]).to_lowercase();
+            assert!(head.contains(&format!("range: bytes={half}-")));
+            let header = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {half}-{}/{total}\r\nConnection: close\r\n\r\n",
+                rest.len(),
+                total - 1
+            );
+            stream.write_all(header.as_bytes()).unwrap();
+            stream.write_all(&rest).unwrap();
+        });
+
+        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+        let mut response = request_from(&client, &url, half as u64).unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let mut file = open_partial(&partial, half as u64, &mut hasher, &mut buffer).unwrap();
+        loop {
+            let read = response.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..read]).unwrap();
+            hasher.update(&buffer[..read]);
+        }
+        drop(file);
+        server.join().unwrap();
+
+        assert_eq!(fs::read(&partial).unwrap(), full);
+        assert_eq!(hasher.finalize().as_slice(), Sha256::digest(&full).as_slice());
+        fs::remove_file(partial).unwrap();
+    }
+
+    #[test]
+    fn fresh_download_truncates_a_stale_partial_file() {
+        let partial =
+            std::env::temp_dir().join(format!("koharu-stale-{}.part", std::process::id()));
+        fs::write(&partial, b"stale bytes").unwrap();
+        let mut hasher = Sha256::new();
+        drop(open_partial(&partial, 0, &mut hasher, &mut [0_u8; 16]).unwrap());
+        assert!(fs::read(&partial).unwrap().is_empty());
+        fs::remove_file(partial).unwrap();
+    }
 
     #[test]
     fn accepts_https_model_links() {
