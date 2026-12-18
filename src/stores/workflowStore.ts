@@ -541,7 +541,7 @@ export const useWorkflowStore = defineStore('workflow', () => {
     });
   }
 
-  function applyWorkflowState(state: WorkflowState) {
+  function applyWorkflowState(state: WorkflowState, { remix = false } = {}) {
     const next = normalizeWorkflowState(state);
     const templates = next.promptTemplates;
     if (templates) {
@@ -550,7 +550,13 @@ export const useWorkflowStore = defineStore('workflow', () => {
       next.faceDetailer.positivePrompt = templates.faceDetailerPositivePrompt;
       next.faceDetailer.negativePrompt = templates.faceDetailerNegativePrompt;
     }
-    next.sampler.randomizeSeed = next.sampler.seed < 0;
+    if (remix) {
+      const { seed, randomizeSeed, variationSeed } = sampler.value;
+      next.loras = clone(loras.value);
+      next.sampler = { ...next.sampler, seed, randomizeSeed, variationSeed };
+    } else {
+      next.sampler.randomizeSeed = next.sampler.seed < 0;
+    }
     if (next.profile !== profile.value) {
       void saveSession();
       void saveActiveProfile(next.profile);

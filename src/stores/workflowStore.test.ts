@@ -178,6 +178,29 @@ describe('useWorkflowStore profiles', () => {
     expect(saveAppData).toHaveBeenCalledWith('workflow_profile', 'moss');
   });
 
+  it('keep current LoRAs and seed when remixing a history state', async () => {
+    const workflow = await initializedWorkflow();
+    workflow.loras = [];
+    workflow.sampler.seed = 7;
+    workflow.sampler.randomizeSeed = true;
+
+    const history = normalizeWorkflowState({
+      positivePrompt: 'from history',
+      loras: [{ id: 'a', name: 'style.safetensors', strength: 1, enabled: true }]
+    });
+    history.sampler = { ...history.sampler, steps: 40, seed: 123 };
+
+    workflow.applyWorkflowState(history, { remix: true });
+
+    expect(workflow.positivePrompt).toBe('from history');
+    expect(workflow.sampler).toMatchObject({
+      steps: 40,
+      seed: 7,
+      randomizeSeed: true
+    });
+    expect(workflow.loras).toEqual([]);
+  });
+
   it('import a layout draft into the MOSS layout editor', async () => {
     const workflow = await initializedWorkflow();
     await workflow.switchProfile('moss');
