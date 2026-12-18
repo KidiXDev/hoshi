@@ -17,6 +17,7 @@ import {
 } from '@lucide/vue';
 import EditableNumberBadge from '@/components/common/EditableNumberBadge.vue';
 import ModelGridSelectorDialog from '@/components/common/ModelGridSelectorDialog.vue';
+import OutputImagePickerDialog from '@/components/common/OutputImagePickerDialog.vue';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -254,20 +255,25 @@ async function handleSave() {
     editorIsSaving.value = false;
   }
 }
-async function pickThumbnail() {
+const isOutputPickerOpen = ref(false);
+async function applyThumbnailFromPath(path: string) {
+  try {
+    const tempId = editorId.value || `tmp-${Date.now()}`;
+    const thumbId = await LibraryService.saveThumbnailFromPath(tempId, path);
+    editorThumbnailId.value = thumbId;
+    editorThumbnailPreview.value = LibraryService.getThumbnailUrl(thumbId);
+  } catch (err) {
+    console.warn('Thumbnail pick failed:', err);
+  }
+}
+async function pickThumbnailFile() {
   try {
     const path = await invoke<string | null>('pick_file', {
       title: 'Select Thumbnail Image',
       filterName: 'Images',
       filterExtensions: ['png', 'jpg', 'jpeg', 'webp']
     });
-    if (!path) return;
-
-    // We need an ID for the thumbnail filename — use a temp one if creating
-    const tempId = editorId.value || `tmp-${Date.now()}`;
-    const thumbId = await LibraryService.saveThumbnailFromPath(tempId, path);
-    editorThumbnailId.value = thumbId;
-    editorThumbnailPreview.value = LibraryService.getThumbnailUrl(thumbId);
+    if (path) await applyThumbnailFromPath(path);
   } catch (err) {
     console.warn('Thumbnail pick failed:', err);
   }
@@ -669,7 +675,7 @@ defineExpose({ create: openCreateEditor, edit: openEditEditor, closeDeleted });
               ref="thumbnailDropZone"
               class="border-border hover:border-primary/50 bg-muted/20 relative flex aspect-3/4 w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed transition-colors"
               :class="isDraggingThumbnail && 'border-primary bg-primary/10'"
-              @click="pickThumbnail"
+              @click="isOutputPickerOpen = true"
             >
               <img
                 v-if="editorThumbnailPreview"
@@ -763,5 +769,11 @@ defineExpose({ create: openCreateEditor, edit: openEditEditor, closeDeleted });
       loraGridIndex === null ? '' : (editorLoras[loraGridIndex]?.name ?? '')
     "
     @select="selectLora"
+  />
+
+  <OutputImagePickerDialog
+    v-model:open="isOutputPickerOpen"
+    @select="(image) => applyThumbnailFromPath(image.path)"
+    @browse="pickThumbnailFile"
   />
 </template>
