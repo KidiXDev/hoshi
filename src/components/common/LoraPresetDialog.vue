@@ -14,9 +14,11 @@ import {
   X,
   Zap
 } from '@lucide/vue';
+import GeneratedThumbnailOption from '@/components/library/GeneratedThumbnailOption.vue';
 import LibraryEntryCard from '@/components/library/LibraryEntryCard.vue';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
+import { useGeneratedImageThumbnail } from '@/composables/useGeneratedImageThumbnail';
 import {
   Dialog,
   DialogCloseButton,
@@ -47,6 +49,11 @@ const emit = defineEmits<{
 const workflowStore = useWorkflowStore();
 const libraryStore = useLibraryStore();
 const { confirm } = useConfirmDialog();
+const {
+  imageUrl: generatedImageUrl,
+  useImage: useGeneratedImage,
+  saveThumbnail: saveGeneratedThumbnail
+} = useGeneratedImageThumbnail('lora-preset');
 
 const stack = defineModel<LoraItem[]>('loras');
 const loras = computed({
@@ -112,11 +119,13 @@ async function handleSavePreset() {
     category: 'loras',
     name: saveName.value.trim(),
     description: saveDescription.value.trim() || undefined,
+    thumbnailId: await saveGeneratedThumbnail(),
     data
   });
   saveSuccessMessage.value = `Saved "${saveName.value.trim()}" (${data.loras.length} LoRAs) to Library!`;
   saveName.value = '';
   saveDescription.value = '';
+  useGeneratedImage.value = false;
   setTimeout(() => {
     activeTab.value = 'load';
     saveSuccessMessage.value = '';
@@ -370,6 +379,12 @@ async function requestDelete(entry: LibraryListEntry) {
                   class="text-xs"
                 />
               </div>
+
+              <GeneratedThumbnailOption
+                v-if="generatedImageUrl"
+                v-model="useGeneratedImage"
+                :src="generatedImageUrl"
+              />
 
               <!-- Current LoRA Stack Preview -->
               <div class="border-border flex flex-col gap-2.5 border-t pt-3">

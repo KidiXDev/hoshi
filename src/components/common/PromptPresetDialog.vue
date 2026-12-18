@@ -16,9 +16,11 @@ import {
   Trash2,
   X
 } from '@lucide/vue';
+import GeneratedThumbnailOption from '@/components/library/GeneratedThumbnailOption.vue';
 import LibraryEntryCard from '@/components/library/LibraryEntryCard.vue';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
+import { useGeneratedImageThumbnail } from '@/composables/useGeneratedImageThumbnail';
 import {
   Dialog,
   DialogCloseButton,
@@ -52,6 +54,11 @@ const emit = defineEmits<{
 const workflowStore = useWorkflowStore();
 const libraryStore = useLibraryStore();
 const { confirm } = useConfirmDialog();
+const {
+  imageUrl: generatedImageUrl,
+  useImage: useGeneratedImage,
+  saveThumbnail: saveGeneratedThumbnail
+} = useGeneratedImageThumbnail('prompt-preset');
 
 const activeTab = ref<'load' | 'save'>('load');
 const entries = computed(() => libraryStore.getEntries('prompts'));
@@ -112,6 +119,7 @@ async function handleSavePreset() {
     category: 'prompts',
     name: saveName.value.trim(),
     description: saveDescription.value.trim() || undefined,
+    thumbnailId: await saveGeneratedThumbnail(),
     data: {
       type: saveType.value,
       positive:
@@ -123,6 +131,7 @@ async function handleSavePreset() {
   saveSuccessMessage.value = `Saved "${saveName.value.trim()}" to Library!`;
   saveName.value = '';
   saveDescription.value = '';
+  useGeneratedImage.value = false;
   setTimeout(() => {
     activeTab.value = 'load';
     saveSuccessMessage.value = '';
@@ -419,6 +428,12 @@ async function copyPromptText(entry: LibraryListEntry) {
                   class="text-xs"
                 />
               </div>
+
+              <GeneratedThumbnailOption
+                v-if="generatedImageUrl"
+                v-model="useGeneratedImage"
+                :src="generatedImageUrl"
+              />
 
               <!-- Scope Selection -->
               <div class="flex flex-col gap-1.5">
