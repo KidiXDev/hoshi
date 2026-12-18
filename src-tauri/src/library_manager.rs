@@ -290,11 +290,13 @@ pub async fn library_save_thumbnail_from_url(
     url: String,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let client = reqwest::blocking::Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Koharu/1.0")
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .map_err(|e| e.to_string())?;
+        static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> =
+            std::sync::OnceLock::new();
+        let client = crate::http_client::shared(&CLIENT, || {
+            reqwest::blocking::Client::builder()
+                .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Koharu/1.0")
+                .timeout(std::time::Duration::from_secs(30))
+        })?;
 
         let resp = client
             .get(&url)

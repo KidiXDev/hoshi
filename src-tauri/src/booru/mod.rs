@@ -400,10 +400,29 @@ fn client_builder(timeout: u64) -> reqwest::blocking::ClientBuilder {
         .dns_resolver(Arc::new(dns::SecureDns::new()))
 }
 
+static CLIENTS: Mutex<Vec<(u64, bool, Client)>> = Mutex::new(Vec::new());
+
+fn shared_client(timeout: u64, follow_redirects: bool) -> Result<Client, String> {
+    let mut clients = CLIENTS.lock().map_err(|error| error.to_string())?;
+    if let Some((_, _, client)) = clients
+        .iter()
+        .find(|(cached_timeout, redirects, _)| *cached_timeout == timeout && *redirects == follow_redirects)
+    {
+        return Ok(client.clone());
+    }
+    let builder = client_builder(timeout);
+    let builder = if follow_redirects {
+        builder
+    } else {
+        builder.redirect(reqwest::redirect::Policy::none())
+    };
+    let client = builder.build().map_err(|error| error.to_string())?;
+    clients.push((timeout, follow_redirects, client.clone()));
+    Ok(client)
+}
+
 pub(crate) fn client(timeout: u64) -> Result<Client, String> {
-    client_builder(timeout)
-        .build()
-        .map_err(|error| error.to_string())
+    shared_client(timeout, true)
 }
 
 fn request_error(source: &str, error: reqwest::Error) -> String {
@@ -1471,10 +1490,7 @@ pub fn handle_media_uri(app: &AppHandle, uri: &str) -> Result<(Vec<u8>, String),
 
 fn download_media(app: &AppHandle, source: &str, url: &str) -> Result<(Vec<u8>, String), String> {
     let settings = settings(app)?;
-    let client = client_builder(settings.timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = shared_client(settings.timeout, false)?;
     let provider = provider(source)?;
     let mut current = Url::parse(url).map_err(|e| e.to_string())?;
     for _ in 0..5 {

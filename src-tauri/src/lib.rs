@@ -7,6 +7,7 @@ mod comfy_paths;
 mod comfy_update;
 mod danbooru_wiki;
 mod download_manager;
+mod http_client;
 #[cfg(windows)]
 mod dropped_files;
 mod image_gallery;
@@ -24,7 +25,6 @@ mod word_frequency;
 
 use comfy_paths::clean_path;
 use process_manager::ProcessManager;
-use std::sync::OnceLock;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -283,17 +283,8 @@ fn media_id(path: &str) -> (bool, String) {
 }
 
 fn danbooru_media(path: &str) -> Option<(Vec<u8>, String)> {
-    static CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
-    let client = CLIENT
-        .get_or_init(|| {
-            reqwest::blocking::Client::builder()
-                .user_agent("Koharu/1.0 (Danbooru Tag Wiki)")
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .ok()
-        })
-        .as_ref()?;
-    let response = client
+    let response = danbooru_wiki::client()
+        .ok()?
         .get(format!("https://cdn.donmai.us/{path}"))
         .send()
         .ok()

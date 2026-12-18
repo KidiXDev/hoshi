@@ -162,17 +162,12 @@ pub struct MossPage {
 // Download and cache
 fn client() -> Result<&'static Client, String> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            Client::builder()
-                .user_agent("Koharu/1.0 (MOSS Catalog)")
-                .connect_timeout(Duration::from_secs(15))
-                .timeout(Duration::from_secs(180))
-                .build()
-                .map_err(|e| e.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+    crate::http_client::shared(&CLIENT, || {
+        Client::builder()
+            .user_agent("Koharu/1.0 (MOSS Catalog)")
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(180))
+    })
 }
 
 fn checked(response: reqwest::Result<Response>, what: &str) -> Result<Response, String> {

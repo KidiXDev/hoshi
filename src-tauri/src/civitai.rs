@@ -3,6 +3,7 @@ use reqwest::header::{CACHE_CONTROL, RANGE};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, State};
 
@@ -32,13 +33,14 @@ fn cached_json(
     Ok(value)
 }
 
-pub(crate) fn client() -> Result<Client, String> {
-    Client::builder()
-        .user_agent("Koharu/1.0")
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60 * 60 * 6))
-        .build()
-        .map_err(|error| error.to_string())
+pub(crate) fn client() -> Result<&'static Client, String> {
+    static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+    crate::http_client::shared(&CLIENT, || {
+        Client::builder()
+            .user_agent("Koharu/1.0")
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(60))
+    })
 }
 
 pub(crate) fn authorized(

@@ -2089,7 +2089,7 @@ pub async fn set_model_preview(
                 if parsed.scheme() != "https" || !civitai::is_civitai_host(&parsed) {
                     return Err("Preview images can only be fetched from civitai.com.".into());
                 }
-                download_preview_bytes(&civitai::client()?, parsed)?
+                download_preview_bytes(civitai::client()?, parsed)?
             }
             PreviewSource::Civitai { api_key } => {
                 let metadata = model

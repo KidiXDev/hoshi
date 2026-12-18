@@ -760,11 +760,12 @@ fn download_image(url: &str) -> Result<Vec<u8>, String> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Only http(s) images can be saved.".into());
     }
-    let response = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|error| error.to_string())?
-        .get(parsed)
+    static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> =
+        std::sync::OnceLock::new();
+    let response = crate::http_client::shared(&CLIENT, || {
+        reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(120))
+    })?
+    .get(parsed)
         .send()
         .map_err(|error| error.to_string())?;
     if !response.status().is_success() {
