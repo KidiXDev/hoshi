@@ -13,6 +13,8 @@ from comfy.cli_args import args
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
+from .previews import BRIDGE_CACHE_DIR
+
 MAX_SEED = 0xFFFFFFFFFFFFFFFF
 CATEGORY = "koharu"
 
@@ -262,7 +264,31 @@ class KoharuScaleToReference:
         return (torch.clamp(resized, 0.0, 1.0),)
 
 
-MODEL_HASH_CACHE = {}
+MODEL_HASH_CACHE_FILE = BRIDGE_CACHE_DIR / "model_hashes.json"
+
+
+def load_model_hash_cache():
+    try:
+        with open(MODEL_HASH_CACHE_FILE, encoding="utf-8") as cache_file:
+            return {
+                path: tuple(entry) for path, entry in json.load(cache_file).items()
+            }
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def save_model_hash_cache():
+    temporary = MODEL_HASH_CACHE_FILE.with_suffix(".tmp")
+    try:
+        BRIDGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        with open(temporary, "w", encoding="utf-8") as cache_file:
+            json.dump(MODEL_HASH_CACHE, cache_file)
+        os.replace(temporary, MODEL_HASH_CACHE_FILE)
+    except OSError:
+        pass
+
+
+MODEL_HASH_CACHE = load_model_hash_cache()
 
 
 def model_path(model_name):
@@ -289,6 +315,7 @@ def model_hash(path):
             digest.update(chunk)
     short_hash = digest.hexdigest()[:10]
     MODEL_HASH_CACHE[path] = (stat.st_mtime_ns, stat.st_size, short_hash)
+    save_model_hash_cache()
     return short_hash
 
 

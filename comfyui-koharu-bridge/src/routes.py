@@ -119,7 +119,9 @@ async def model_preview_handler(request):
         target_res = 300
 
     if target_res > 0:
-        serve_path = get_or_create_thumbnail(preview_path, target_res)
+        serve_path = await asyncio.to_thread(
+            get_or_create_thumbnail, preview_path, target_res
+        )
     else:
         serve_path = preview_path
 
