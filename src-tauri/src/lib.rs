@@ -2,6 +2,7 @@ mod animadex;
 mod app_data;
 mod booru;
 mod character_data;
+mod chat_images;
 mod civitai;
 mod comfy_paths;
 mod comfy_update;
@@ -382,6 +383,16 @@ pub fn run() {
             },
         )
         .register_asynchronous_uri_scheme_protocol(
+            "koharu-chat",
+            move |context, request, responder| {
+                let id = request.uri().path().trim_matches('/').to_string();
+                let app = context.app_handle().clone();
+                respond_in_background(responder, "private, max-age=31536000, immutable", move || {
+                    chat_images::media(&app, &id)
+                });
+            },
+        )
+        .register_asynchronous_uri_scheme_protocol(
             "koharu-moss",
             move |context, request, responder| {
                 let path = request.uri().path().trim_matches('/').to_string();
@@ -506,6 +517,8 @@ pub fn run() {
             moss_catalog::moss_catalog_set_dataset_dir,
             moss_catalog::moss_catalog_download_dataset,
             moss_catalog::moss_catalog_cancel_download,
+            chat_images::chat_image_save,
+            chat_images::chat_image_prune,
             character_data::character_data_fields,
             character_data::character_data_autocomplete,
             character_data::character_data_suggest,

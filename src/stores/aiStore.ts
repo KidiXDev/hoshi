@@ -30,6 +30,12 @@ import {
 } from '../services/animadexApi';
 import { loadAppData, saveAppData } from '../services/appStorage';
 import { characterDataTools } from '../services/characterDataTools';
+import {
+  inlineChatImages,
+  prepareMentionImages,
+  pruneChatImages,
+  storeChatImages
+} from '../services/chatImages';
 import { LibraryService } from '../services/libraryService';
 import { mossCatalogTools } from '../services/mossCatalogTools';
 import type {
@@ -53,7 +59,6 @@ import {
   toModelMessages
 } from '../utils/aiHistory';
 import { supportsVision } from '../utils/aiMentions';
-import { downscaledDataUrl } from '../utils/imageFiles';
 import { searchCharacterEntries } from '../utils/librarySearch';
 import { mossLayoutToDraft } from '../utils/mossLayout';
 import { useComfyStore } from './comfyStore';
@@ -101,31 +106,6 @@ function appendReasoningPart(parts: ChatMessagePart[], text: string) {
   } else {
     parts.push({ type: 'reasoning', text });
   }
-}
-
-async function prepareMentionImages(
-  mentions: ChatMessageMention[],
-  canUseVision: boolean
-) {
-  return await Promise.all(
-    mentions.map(async (mention) => {
-      if (
-        !canUseVision ||
-        !mention.includeImage ||
-        !mention.imageUrl ||
-        mention.imageDataUrl
-      )
-        return mention;
-      try {
-        const response = await fetch(mention.imageUrl);
-        if (!response.ok) throw new Error('Image request failed');
-        const imageDataUrl = await downscaledDataUrl(await response.blob());
-        return { ...mention, imageDataUrl, imageUnavailable: false };
-      } catch {
-        return { ...mention, imageUnavailable: true };
-      }
-    })
-  );
 }
 
 export const useAiStore = defineStore('ai', () => {
@@ -278,6 +258,7 @@ export const useAiStore = defineStore('ai', () => {
         // Sanitize any legacy inspect_current_prompt that might have been saved as 'pending'
         saved.forEach((s) => sanitizeLegacySessionInvocations(s));
         sessions.value = saved;
+        void moveInlineImagesToFiles();
         if (
           !activeSessionId.value ||
           !sessions.value.some((s) => s.id === activeSessionId.value)
@@ -295,9 +276,22 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
+  async function moveInlineImagesToFiles() {
+    try {
+      if (await storeChatImages(sessions.value)) await saveChatSessions();
+      await pruneChatImages(sessions.value);
+    } catch (err) {
+      console.warn('Failed to move chat images to files:', err);
+    }
+  }
+
   async function saveChatSessions() {
     try {
-      // Serialize sessions, ensuring not to save transient state
+      await storeChatImages(sessions.value);
+    } catch (err) {
+      console.warn('Failed to move chat images to files:', err);
+    }
+    try {
       await saveAppData('chat_sessions', sessions.value);
     } catch (err) {
       console.error('Failed to save chat sessions to chat.dat:', err);
@@ -565,9 +559,11 @@ export const useAiStore = defineStore('ai', () => {
       };
       let approvalTail = Promise.resolve();
 
-      const coreMessages = toModelMessages(
-        session.messages.slice(0, -1),
-        supportsVision(selectedModelInfo.value)
+      const coreMessages = await inlineChatImages(
+        toModelMessages(
+          session.messages.slice(0, -1),
+          supportsVision(selectedModelInfo.value)
+        )
       );
 
       const executeStudioTool = async (
