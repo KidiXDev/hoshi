@@ -18,7 +18,6 @@ import {
   type LocalModelsIndex,
   type PreviewSource
 } from '../services/modelManager';
-import { useCivitaiStore } from '../stores/civitaiStore';
 import { useComfyStore } from '../stores/comfyStore';
 import {
   cleanPath,
@@ -156,6 +155,26 @@ export async function rescanLocalModelIndex(
   return index;
 }
 
+function comparablePath(path: string) {
+  return path.replaceAll('\\', '/').toLowerCase();
+}
+
+export async function indexDownloadedModels(
+  workingDir: string,
+  args: string[],
+  modelPaths: string[]
+) {
+  const index = await listLocalModelsIndex(workingDir, args);
+  const indexed = new Set(
+    index.models.map((model) => comparablePath(model.path))
+  );
+  if (!modelPaths.every((path) => indexed.has(comparablePath(path))))
+    return rescanLocalModelIndex(workingDir, args);
+  queryClient.setQueryData(queryKeys.models.index(workingDir), index);
+  void queryClient.invalidateQueries({ queryKey: ['models', 'byName'] });
+  return index;
+}
+
 export function useRescanModelsMutation() {
   const { workingDir, args } = useLauncherScan();
   const comfyStore = useComfyStore();
@@ -191,20 +210,17 @@ export function useSetModelPreviewMutation() {
 
 export function useDeleteModelMutation() {
   const comfyStore = useComfyStore();
-  const civitaiStore = useCivitaiStore();
   return useMutation({
     mutationFn: (id: string) => deleteModel(id),
     onSuccess: (_deleted, id) => {
       removeIndexedModel(id);
       if (comfyStore.isConnected) void comfyStore.refreshModels();
-      void civitaiStore.refreshLocalModels();
     }
   });
 }
 
 export function useMoveModelMutation() {
   const comfyStore = useComfyStore();
-  const civitaiStore = useCivitaiStore();
   return useMutation({
     mutationFn: ({ id, category }: { id: string; category: string }) =>
       moveModel(id, category),
@@ -212,7 +228,6 @@ export function useMoveModelMutation() {
       replaceIndexedModel(model, id);
       queryClient.removeQueries({ queryKey: queryKeys.models.metadata(id) });
       if (comfyStore.isConnected) void comfyStore.refreshModels();
-      void civitaiStore.refreshLocalModels();
     }
   });
 }
@@ -220,7 +235,6 @@ export function useMoveModelMutation() {
 export function useImportModelsMutation() {
   const { workingDir, args } = useLauncherScan();
   const comfyStore = useComfyStore();
-  const civitaiStore = useCivitaiStore();
   return useMutation({
     mutationFn: async ({
       files,
@@ -238,7 +252,6 @@ export function useImportModelsMutation() {
     onSuccess: ({ imported }) => {
       if (imported.length === 0) return;
       if (comfyStore.isConnected) void comfyStore.refreshModels();
-      void civitaiStore.refreshLocalModels();
     }
   });
 }

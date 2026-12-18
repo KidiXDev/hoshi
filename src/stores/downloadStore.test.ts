@@ -2,7 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { createPinia, setActivePinia } from 'pinia';
 import { describe, expect, it, vi } from 'vitest';
 import type { DownloadRecord } from '../services/downloadManager';
-import { useCivitaiStore } from './civitaiStore';
 import { useComfyStore } from './comfyStore';
 import { shouldPollDownloads, useDownloadStore } from './downloadStore';
 import { useLauncherStore } from './launcherStore';
@@ -51,7 +50,6 @@ describe('useDownloadStore.refresh', () => {
     const refreshModels = vi
       .spyOn(comfyStore, 'refreshModels')
       .mockResolvedValue();
-    vi.spyOn(useCivitaiStore(), 'refreshLocalModels').mockResolvedValue();
     const store = useDownloadStore();
     const record = { gid: '0-1', status: 'active' } as DownloadRecord;
     store.items = [record];

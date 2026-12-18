@@ -60,6 +60,13 @@ const CATEGORY_ALIASES: &[(&str, &str)] = &[
     ("clip", "text_encoders"),
     ("t2i_adapter", "controlnet"),
 ];
+const OUTPUT_MODEL_FOLDERS: &[(&str, &str)] = &[
+    ("checkpoints", "checkpoints"),
+    ("clip", "text_encoders"),
+    ("vae", "vae"),
+    ("diffusion_models", "diffusion_models"),
+    ("loras", "loras"),
+];
 const IGNORED_YAML_KEYS: &[&str] = &[
     "base_path",
     "is_default",
@@ -953,6 +960,22 @@ pub(crate) fn resolve_category_roots(
                     category: (*canonical).to_string(),
                     path: path.to_string_lossy().into_owned(),
                     is_default: true,
+                },
+                &mut roots,
+            );
+        }
+    }
+
+    let output_dir = directory_argument(args, "--output-directory", work)
+        .unwrap_or_else(|| base_dir.join("output"));
+    for (folder, category) in OUTPUT_MODEL_FOLDERS {
+        let path = output_dir.join(folder);
+        if path.is_dir() {
+            push(
+                CategoryRoot {
+                    category: (*category).to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                    is_default: false,
                 },
                 &mut roots,
             );
@@ -2201,6 +2224,23 @@ mod tests {
         assert!(loras.iter().any(|path| path.ends_with("extra_z")));
         assert!(loras.iter().any(|path| path.ends_with("extra_a")));
         assert!(loras.iter().any(|path| path.ends_with("extra_b")));
+        let _ = fs::remove_dir_all(work);
+    }
+
+    #[test]
+    fn includes_existing_output_model_folders() {
+        let work = temp_dir("output-roots");
+        fs::write(work.join("main.py"), "").unwrap();
+        fs::create_dir_all(work.join("output").join("clip")).unwrap();
+        let (roots, _) = resolve_category_roots(&work, &work, &[]);
+        let output_roots: Vec<(String, String)> = roots
+            .iter()
+            .filter(|root| !root.is_default)
+            .map(|root| (root.category.clone(), root.path.replace('\\', "/")))
+            .collect();
+        assert_eq!(output_roots.len(), 1);
+        assert_eq!(output_roots[0].0, "text_encoders");
+        assert!(output_roots[0].1.ends_with("output/clip"));
         let _ = fs::remove_dir_all(work);
     }
 

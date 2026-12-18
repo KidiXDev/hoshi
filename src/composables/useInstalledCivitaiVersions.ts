@@ -8,7 +8,6 @@ import {
 } from '../services/civitai';
 import type { DownloadRecord } from '../services/downloadManager';
 import type { LocalModel } from '../services/modelManager';
-import { useCivitaiStore } from '../stores/civitaiStore';
 import { useComfyStore } from '../stores/comfyStore';
 import { useDownloadStore } from '../stores/downloadStore';
 import { useLauncherStore } from '../stores/launcherStore';
@@ -57,7 +56,6 @@ export function useInstalledCivitaiVersions() {
   const comfyStore = useComfyStore();
   const launcherStore = useLauncherStore();
   const downloadStore = useDownloadStore();
-  const civitaiStore = useCivitaiStore();
   const indexQuery = useLocalModelsIndexQuery();
 
   const progress = computed<Record<number, DownloadRecord>>(() =>
@@ -129,9 +127,9 @@ export function useInstalledCivitaiVersions() {
   );
 
   const bridgeFileNames = computed(() => {
-    const bridge =
-      civitaiStore.localModels ??
-      (launcherStore.hasComfyDirectory ? comfyStore.bridgeModels : null);
+    const bridge = launcherStore.hasComfyDirectory
+      ? comfyStore.bridgeModels
+      : null;
     return Object.fromEntries(
       Object.entries(TYPE_FOLDERS).map(([type, { bridge: groups }]) => [
         type,

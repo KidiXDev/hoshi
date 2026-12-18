@@ -475,7 +475,6 @@ pub fn run() {
             download_manager::download_url,
             image_gallery::list_output_images,
             image_gallery::resolve_history_images,
-            process_manager::discover_local_models,
             image_gallery::prepare_output_gallery,
             image_gallery::clear_gallery_cache,
             image_gallery::gallery_cache_stats,

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { toast } from 'vue-sonner';
-import { rescanLocalModelIndex } from '../composables/useModelManagerQueries';
+import { indexDownloadedModels } from '../composables/useModelManagerQueries';
 import { loadAppData } from '../services/appStorage';
 import {
   cancelDownload,
@@ -14,7 +14,6 @@ import {
   retryDownload,
   type DownloadRecord
 } from '../services/downloadManager';
-import { useCivitaiStore } from './civitaiStore';
 import { useComfyStore } from './comfyStore';
 import {
   cleanPath,
@@ -37,7 +36,6 @@ export function shouldPollDownloads(records: Pick<DownloadRecord, 'status'>[]) {
 
 export const useDownloadStore = defineStore('downloads', () => {
   const launcherStore = useLauncherStore();
-  const civitaiStore = useCivitaiStore();
   const comfyStore = useComfyStore();
   const items = ref<DownloadRecord[]>([]);
   const errorMessage = ref('');
@@ -47,12 +45,15 @@ export const useDownloadStore = defineStore('downloads', () => {
     () => items.value.filter((item) => isRunning(item.status)).length
   );
 
-  async function indexFinishedDownloads() {
+  async function indexFinishedDownloads(modelPaths: string[]) {
     const { workingDir, args } = launcherStore.config;
     if (!cleanPath(workingDir)) return;
-    void civitaiStore.refreshLocalModels();
     if (comfyStore.isConnected) void comfyStore.refreshModels();
-    await rescanLocalModelIndex(cleanPath(workingDir), parseLauncherArgs(args));
+    await indexDownloadedModels(
+      cleanPath(workingDir),
+      parseLauncherArgs(args),
+      modelPaths
+    );
   }
 
   async function refresh() {
@@ -70,12 +71,11 @@ export const useDownloadStore = defineStore('downloads', () => {
             description: item.errorMessage
           });
       }
-      if (
-        items.value.some(
-          (item) => item.status === 'complete' && running.has(item.gid)
-        )
-      )
-        await indexFinishedDownloads();
+      const finished = items.value.filter(
+        (item) => item.status === 'complete' && running.has(item.gid)
+      );
+      if (finished.length > 0)
+        await indexFinishedDownloads(finished.map((item) => item.modelPath));
     } catch (error) {
       errorMessage.value =
         error instanceof Error ? error.message : String(error);

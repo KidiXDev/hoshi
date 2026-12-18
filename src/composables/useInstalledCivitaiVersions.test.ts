@@ -2,9 +2,11 @@ import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CivitaiModel, CivitaiVersion } from '../services/civitai';
 import type { LocalModel } from '../services/modelManager';
-import { useCivitaiStore } from '../stores/civitaiStore';
+import { useComfyStore } from '../stores/comfyStore';
 import { useDownloadStore } from '../stores/downloadStore';
+import { useLauncherStore } from '../stores/launcherStore';
 import { civitaiSummary, localModel } from '../test/factories';
+import type { BridgeModelsResponse } from '../types/comfy';
 import { useInstalledCivitaiVersions } from './useInstalledCivitaiVersions';
 
 const localIndex = await vi.hoisted(async () => {
@@ -96,15 +98,18 @@ describe('useInstalledCivitaiVersions', () => {
   });
 
   it('counts files discovered by the ComfyUI bridge without a local model', () => {
-    const civitaiStore = useCivitaiStore();
+    useLauncherStore().config.workingDir = 'F:/ComfyUI';
+    const comfyStore = useComfyStore();
     const { isVersionInstalled, installedLocalModel } =
       useInstalledCivitaiVersions();
 
-    civitaiStore.localModels = { loras: ['sub/model_v1.safetensors'] };
+    comfyStore.bridgeModels = {
+      loras: ['sub/model_v1.safetensors']
+    } as BridgeModelsResponse;
     expect(isVersionInstalled(model, v1)).toBe(true);
     expect(installedLocalModel(model, v1)).toBeUndefined();
 
-    civitaiStore.localModels = null;
+    comfyStore.bridgeModels = null;
     expect(isVersionInstalled(model, v1)).toBe(false);
   });
 

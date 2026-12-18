@@ -162,7 +162,6 @@ function isModelDownloaded(model: CivitaiModel): boolean {
 }
 
 function refreshModels() {
-  void civitaiStore.refreshLocalModels();
   void loadModels(false);
 }
 
@@ -324,7 +323,6 @@ function deactivateView() {
 }
 
 onMounted(async () => {
-  void civitaiStore.refreshLocalModels();
   if (!civitaiStore.isLoaded) {
     await civitaiStore.init();
   }
@@ -580,14 +578,6 @@ onUnmounted(() => {
       class="min-h-0 flex-1 overflow-y-auto p-5"
       @scroll.passive="handleScroll"
     >
-      <!-- Error Message Banner -->
-      <p
-        v-if="civitaiStore.discoveryError"
-        class="text-destructive mb-4 text-xs"
-        role="alert"
-      >
-        {{ civitaiStore.discoveryError }}
-      </p>
       <div
         v-if="launcherStore.localSetupMessage"
         class="bg-muted text-muted-foreground mb-4 flex items-center justify-between gap-3 rounded-lg p-3 text-xs"

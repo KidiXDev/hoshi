@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -198,30 +197,6 @@ fn wait_for_exit(
         thread::sleep(interval);
     }
     Ok(None)
-}
-
-#[tauri::command]
-pub async fn discover_local_models(
-    working_dir: String,
-    python_path: String,
-    args: Vec<String>,
-) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let work = PathBuf::from(clean_path(&working_dir));
-        let root = comfy_root(&working_dir)?
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        let args = serde_json::to_string(&args).map_err(|error| error.to_string())?;
-        let python = python::resolve_executable(&python_path, &work)?;
-        python::run_json(
-            &python,
-            &work,
-            python::LOCAL_MODEL_DISCOVERY,
-            &[root.as_os_str(), OsStr::new(&args)],
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())?
 }
 
 fn github_repo_name(url: &str) -> Result<&str, String> {
