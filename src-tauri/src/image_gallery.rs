@@ -15,13 +15,16 @@ use crate::comfy_paths::{base_directory, clean_path, directory_argument, output_
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 const MAX_PNG_CHUNK_SIZE: u32 = 32 * 1024 * 1024;
-const THUMBNAIL_PREFIX: &str = "v4-";
+const WORKFLOW_KEYWORD: &[u8] = b"workflow\0";
+const THUMBNAIL_PREFIX: &str = "v5-";
+const THUMBNAIL_EXTENSION: &str = ".bin";
+const MAX_CONCURRENT_THUMBNAILS: usize = 4;
 
 fn stable_id(path: &Path, modified_ms: u64) -> String {
     let mut hasher = Sha256::new();
     hasher.update(path.to_string_lossy().as_bytes());
     hasher.update(modified_ms.to_le_bytes());
-    format!("{:x}", hasher.finalize())[..20].to_owned()
+    hex::encode(hasher.finalize())[..20].to_owned()
 }
 
 fn modified_ms(metadata: &fs::Metadata) -> u64 {
@@ -61,7 +64,7 @@ pub struct OutputImage {
     model: String,
 }
 
-type CachedIndex = (PathBuf, Vec<OutputImage>);
+type CachedIndex = (PathBuf, Arc<Vec<OutputImage>>);
 
 #[derive(Clone)]
 pub struct GalleryFiles {
@@ -104,7 +107,10 @@ impl GalleryFiles {
     }
 
     fn thumbnail_path(&self, id: &str) -> Option<PathBuf> {
-        Some(self.cache_dir()?.join(format!("{THUMBNAIL_PREFIX}{id}.jpg")))
+        Some(
+            self.cache_dir()?
+                .join(format!("{THUMBNAIL_PREFIX}{id}{THUMBNAIL_EXTENSION}")),
+        )
     }
 
     fn path_for(&self, id: &str) -> Option<PathBuf> {
@@ -132,7 +138,7 @@ impl GalleryFiles {
         if thumbnail {
             let cached = self.thumbnail_path(id)?;
             fs::create_dir_all(cached.parent()?).ok()?;
-            if let Ok(bytes) = fs::read(&cached) {
+            if let Some(bytes) = read_sealed_thumbnail(&cached) {
                 return Some((bytes, "image/jpeg"));
             }
 
@@ -143,13 +149,13 @@ impl GalleryFiles {
                     .wait_while(in_flight, |items| items.contains(id))
                     .ok()?;
                 drop(in_flight);
-                return fs::read(cached).ok().map(|bytes| (bytes, "image/jpeg"));
+                return read_sealed_thumbnail(&cached).map(|bytes| (bytes, "image/jpeg"));
             }
             drop(in_flight);
 
             let result = (|| {
                 let bytes = encode_jpeg_thumbnail(&path, 400, 82)?;
-                fs::write(&cached, &bytes).ok()?;
+                write_sealed_thumbnail(&cached, &bytes)?;
                 Some((bytes, "image/jpeg"))
             })();
 
@@ -210,9 +216,9 @@ impl GalleryFiles {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let keep = name
                 .strip_prefix(THUMBNAIL_PREFIX)
-                .and_then(|rest| rest.strip_suffix(".jpg"))
+                .and_then(|rest| rest.strip_suffix(THUMBNAIL_EXTENSION))
                 .is_some_and(|id| referenced.contains(id));
-            if name.ends_with(".jpg") && !keep {
+            if (name.ends_with(".jpg") || name.ends_with(THUMBNAIL_EXTENSION)) && !keep {
                 let _ = fs::remove_file(path);
             }
         }
@@ -224,7 +230,7 @@ impl GalleryFiles {
         for entry in entries.into_iter().flatten().flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with(THUMBNAIL_PREFIX) && name.ends_with(".jpg") {
+            if name.starts_with(THUMBNAIL_PREFIX) && name.ends_with(THUMBNAIL_EXTENSION) {
                 stats.thumbnails += 1;
             }
             stats.total_size_bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
@@ -259,11 +265,18 @@ pub struct GalleryCacheStats {
     total_size_bytes: u64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GalleryIndex {
     output_root: String,
     images: Vec<OutputImage>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GalleryIndexRef<'a> {
+    output_root: String,
+    images: &'a [OutputImage],
 }
 
 #[derive(Clone, Serialize)]
@@ -346,9 +359,29 @@ pub async fn resolve_history_images(
     .map_err(|error| error.to_string())?
 }
 
+static ENCODE_SLOTS: (Mutex<usize>, Condvar) =
+    (Mutex::new(MAX_CONCURRENT_THUMBNAILS), Condvar::new());
+
+fn with_encode_slot<T>(encode: impl FnOnce() -> Option<T>) -> Option<T> {
+    let (slots, ready) = &ENCODE_SLOTS;
+    let mut free = ready.wait_while(slots.lock().ok()?, |free| *free == 0).ok()?;
+    *free -= 1;
+    drop(free);
+    let result = encode();
+    if let Ok(mut free) = slots.lock() {
+        *free += 1;
+        ready.notify_one();
+    }
+    result
+}
+
 /// Decodes an image and re-encodes a bounded JPEG thumbnail (shared by the
 /// gallery and model-preview URI schemes).
 pub(crate) fn encode_jpeg_thumbnail(path: &Path, max: u32, quality: u8) -> Option<Vec<u8>> {
+    with_encode_slot(|| encode_jpeg(path, max, quality))
+}
+
+fn encode_jpeg(path: &Path, max: u32, quality: u8) -> Option<Vec<u8>> {
     // Sniff the real format: preview files written by other tools are often
     // JPEG bytes saved as `.png`. Flatten to RGB since JPEG has no alpha.
     let decoded = image::ImageReader::open(path)
@@ -363,6 +396,15 @@ pub(crate) fn encode_jpeg_thumbnail(path: &Path, max: u32, quality: u8) -> Optio
         .encode_image(&thumbnail)
         .ok()?;
     Some(bytes)
+}
+
+// Sealed thumbnail cache files
+pub(crate) fn read_sealed_thumbnail(path: &Path) -> Option<Vec<u8>> {
+    crate::app_data::unprotect(&fs::read(path).ok()?).ok()
+}
+
+pub(crate) fn write_sealed_thumbnail(path: &Path, bytes: &[u8]) -> Option<()> {
+    fs::write(path, crate::app_data::protect(bytes).ok()?).ok()
 }
 
 fn history_image_path(root: &Path, subfolder: &str, filename: &str) -> Option<PathBuf> {
@@ -384,7 +426,10 @@ fn index_path(output_root: &Path, gallery_files: &GalleryFiles) -> Option<PathBu
     )
 }
 
-fn load_disk_index(output_root: &Path, gallery_files: &GalleryFiles) -> Option<Vec<OutputImage>> {
+fn load_disk_index(
+    output_root: &Path,
+    gallery_files: &GalleryFiles,
+) -> Option<Arc<Vec<OutputImage>>> {
     let raw = fs::read(index_path(output_root, gallery_files)?).ok()?;
     let mut index: GalleryIndex = serde_json::from_slice(&raw).ok()?;
     if Path::new(&index.output_root) != output_root {
@@ -413,9 +458,10 @@ fn load_disk_index(output_root: &Path, gallery_files: &GalleryFiles) -> Option<V
         allowed_files.insert(image.local_id.clone(), path);
         true
     });
+    let images = Arc::new(index.images);
     *gallery_files.files.write().ok()? = allowed_files;
-    *gallery_files.index.write().ok()? = Some((output_root.to_path_buf(), index.images.clone()));
-    Some(index.images)
+    *gallery_files.index.write().ok()? = Some((output_root.to_path_buf(), images.clone()));
+    Some(images)
 }
 
 fn collect_images(
@@ -472,24 +518,22 @@ fn collect_images(
     }
 }
 
+fn cached_index(output_root: &Path, gallery_files: &GalleryFiles) -> Option<Arc<Vec<OutputImage>>> {
+    let index = gallery_files.index.read().ok()?;
+    let (cached_root, images) = index.as_ref()?;
+    (cached_root == output_root).then(|| images.clone())
+}
+
 fn list_output_images_blocking(
     output_root: PathBuf,
     gallery_files: &GalleryFiles,
-) -> Result<Vec<OutputImage>, String> {
+) -> Result<Arc<Vec<OutputImage>>, String> {
     if !output_root.is_dir() {
-        return Ok(Vec::new());
+        return Ok(Arc::default());
     }
-    if let Some((cached_root, images)) = gallery_files
-        .index
-        .read()
-        .ok()
-        .and_then(|index| index.clone())
+    if let Some(images) = cached_index(&output_root, gallery_files)
+        .or_else(|| load_disk_index(&output_root, gallery_files))
     {
-        if cached_root == output_root {
-            return Ok(images);
-        }
-    }
-    if let Some(images) = load_disk_index(&output_root, gallery_files) {
         return Ok(images);
     }
     scan_output_images(output_root, gallery_files)
@@ -513,7 +557,7 @@ pub async fn list_output_images(
     working_dir: String,
     args: Vec<String>,
     gallery_files: State<'_, GalleryFiles>,
-) -> Result<Vec<OutputImage>, String> {
+) -> Result<Arc<Vec<OutputImage>>, String> {
     with_output_root(working_dir, args, gallery_files.inner().clone(), |root, files| {
         list_output_images_blocking(root, &files)
     })
@@ -523,27 +567,42 @@ pub async fn list_output_images(
 fn scan_output_images(
     output_root: PathBuf,
     gallery_files: &GalleryFiles,
-) -> Result<Vec<OutputImage>, String> {
+) -> Result<Arc<Vec<OutputImage>>, String> {
     let mut images = Vec::new();
     let mut allowed_files = HashMap::new();
     collect_images(&output_root, &output_root, &mut images, &mut allowed_files);
-    // Index searchable metadata (prompt + model) so the viewer can filter without per-image reads.
-    images
-        .par_iter_mut()
-        .filter(|image| image.extension == "png")
-        .for_each(|image| {
-            let mut metadata = ImageMetadata::default();
-            if read_png_text(Path::new(&image.path), &mut metadata).is_ok() {
-                image.prompt = metadata.prompt;
-                image.model = metadata.model;
+    let previous = cached_index(&output_root, gallery_files)
+        .or_else(|| load_disk_index(&output_root, gallery_files));
+    let known: HashMap<&str, &OutputImage> = previous
+        .iter()
+        .flat_map(|images| images.iter())
+        .map(|image| (image.local_id.as_str(), image))
+        .collect();
+    let mut unknown = Vec::new();
+    for image in &mut images {
+        match known.get(image.local_id.as_str()) {
+            Some(cached) => {
+                image.prompt.clone_from(&cached.prompt);
+                image.model.clone_from(&cached.model);
             }
-        });
+            None if image.extension == "png" => unknown.push(image),
+            None => {}
+        }
+    }
+    unknown.into_par_iter().for_each(|image| {
+        let mut metadata = ImageMetadata::default();
+        if read_png_text(Path::new(&image.path), &mut metadata, true).is_ok() {
+            image.prompt = metadata.prompt;
+            image.model = metadata.model;
+        }
+    });
     images.sort_unstable_by(|left, right| {
         right
             .modified_ms
             .cmp(&left.modified_ms)
             .then_with(|| left.path.cmp(&right.path))
     });
+    let images = Arc::new(images);
     *gallery_files
         .files
         .write()
@@ -557,9 +616,9 @@ fn scan_output_images(
         .cache_dir()
         .ok_or("Image gallery cache lock is unavailable")?;
     fs::create_dir_all(&cache_dir).map_err(|error| error.to_string())?;
-    let disk_index = GalleryIndex {
+    let disk_index = GalleryIndexRef {
         output_root: output_root.to_string_lossy().into_owned(),
-        images: images.clone(),
+        images: &images,
     };
     let index_file =
         index_path(&output_root, gallery_files).ok_or("Image gallery cache lock is unavailable")?;
@@ -575,9 +634,9 @@ fn prepare_output_gallery_blocking(
     app_handle: AppHandle,
     output_root: PathBuf,
     gallery_files: GalleryFiles,
-) -> Result<Vec<OutputImage>, String> {
+) -> Result<Arc<Vec<OutputImage>>, String> {
     if !output_root.is_dir() {
-        return Ok(Vec::new());
+        return Ok(Arc::default());
     }
     app_handle
         .emit(
@@ -685,7 +744,7 @@ pub async fn prepare_output_gallery(
     working_dir: String,
     args: Vec<String>,
     gallery_files: State<'_, GalleryFiles>,
-) -> Result<Vec<OutputImage>, String> {
+) -> Result<Arc<Vec<OutputImage>>, String> {
     with_output_root(working_dir, args, gallery_files.inner().clone(), |root, files| {
         prepare_output_gallery_blocking(app_handle, root, files)
     })
@@ -697,12 +756,12 @@ pub async fn refresh_output_images(
     working_dir: String,
     args: Vec<String>,
     gallery_files: State<'_, GalleryFiles>,
-) -> Result<Vec<OutputImage>, String> {
+) -> Result<Arc<Vec<OutputImage>>, String> {
     with_output_root(working_dir, args, gallery_files.inner().clone(), |root, files| {
         if root.is_dir() {
             scan_output_images(root, &files)
         } else {
-            Ok(Vec::new())
+            Ok(Arc::default())
         }
     })
     .await
@@ -747,11 +806,12 @@ fn download_image(url: &str) -> Result<Vec<u8>, String> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Only http(s) images can be saved.".into());
     }
-    let response = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|error| error.to_string())?
-        .get(parsed)
+    static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> =
+        std::sync::OnceLock::new();
+    let response = crate::http_client::shared(&CLIENT, || {
+        reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(120))
+    })?
+    .get(parsed)
         .send()
         .map_err(|error| error.to_string())?;
     if !response.status().is_success() {
@@ -763,7 +823,11 @@ fn download_image(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn read_png_text(path: &Path, metadata: &mut ImageMetadata) -> Result<(), String> {
+fn read_png_text(
+    path: &Path,
+    metadata: &mut ImageMetadata,
+    skip_workflow: bool,
+) -> Result<(), String> {
     let mut file = File::open(path).map_err(|error| error.to_string())?;
     let mut signature = [0_u8; 8];
     file.read_exact(&mut signature)
@@ -790,7 +854,19 @@ fn read_png_text(path: &Path, metadata: &mut ImageMetadata) -> Result<(), String
             continue;
         }
         let mut data = vec![0_u8; length as usize];
-        file.read_exact(&mut data)
+        let head = if skip_workflow && matches!(&kind, b"tEXt" | b"iTXt") {
+            WORKFLOW_KEYWORD.len().min(data.len())
+        } else {
+            0
+        };
+        file.read_exact(&mut data[..head])
+            .map_err(|error| error.to_string())?;
+        if head > 0 && data[..head] == *WORKFLOW_KEYWORD {
+            file.seek(SeekFrom::Current((data.len() - head) as i64 + 4))
+                .map_err(|error| error.to_string())?;
+            continue;
+        }
+        file.read_exact(&mut data[head..])
             .map_err(|error| error.to_string())?;
         file.seek(SeekFrom::Current(4))
             .map_err(|error| error.to_string())?;
@@ -937,6 +1013,10 @@ fn extract_comfy_metadata(raw: &str, metadata: &mut ImageMetadata) {
                 metadata.prompt = prompt;
             }
         }
+        if class == "koharusaveimage" {
+            metadata.prompt = input_text(inputs, "positive");
+            metadata.negative_prompt = input_text(inputs, "negative");
+        }
         if class == "yeimagemetadataconnector" {
             metadata.prompt = referenced_input(nodes, &inputs["positive"], "prompt");
             metadata.negative_prompt = referenced_input(nodes, &inputs["negative"], "prompt");
@@ -965,7 +1045,7 @@ pub fn read_output_image_metadata(
         .and_then(|value| value.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
     {
-        read_png_text(&image_path, &mut metadata)?;
+        read_png_text(&image_path, &mut metadata, false)?;
     }
     Ok(metadata)
 }
@@ -1022,19 +1102,62 @@ mod tests {
         fs::write(files.thumbnail_path(&id).unwrap(), b"kept").unwrap();
         fs::write(files.thumbnail_path("orphan").unwrap(), b"stale").unwrap();
         fs::write(cache.join("v3-old.jpg"), b"legacy").unwrap();
+        fs::write(cache.join(format!("v4-{id}.jpg")), b"plain").unwrap();
         let second = scan_output_images(output.clone(), &files).unwrap();
         assert_eq!(second[0].local_id, id);
         assert!(files.thumbnail_path(&id).unwrap().is_file());
         assert!(!files.thumbnail_path("orphan").unwrap().exists());
         assert!(!cache.join("v3-old.jpg").exists());
+        assert!(!cache.join(format!("v4-{id}.jpg")).exists());
         assert!(index_path(&output, &files).unwrap().is_file());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn skips_workflow_text_only_when_asked() {
+        let chunk = |kind: &[u8], data: &[u8]| {
+            let mut bytes = (data.len() as u32).to_be_bytes().to_vec();
+            bytes.extend_from_slice(kind);
+            bytes.extend_from_slice(data);
+            bytes.extend_from_slice(&[0; 4]);
+            bytes
+        };
+        let path = std::env::temp_dir().join(format!("png-text-{}.png", std::process::id()));
+        let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        png.extend(chunk(b"tEXt", b"workflow\0{\"nodes\":[]}"));
+        png.extend(chunk(b"tEXt", b"parameters\0blue hair"));
+        png.extend(chunk(b"IEND", b""));
+        fs::write(&path, png).unwrap();
+
+        let mut skipped = ImageMetadata::default();
+        read_png_text(&path, &mut skipped, true).unwrap();
+        assert_eq!(skipped.prompt, "blue hair");
+        assert!(skipped.raw_workflow.is_empty());
+
+        let mut full = ImageMetadata::default();
+        read_png_text(&path, &mut full, false).unwrap();
+        assert_eq!(full.raw_workflow, "{\"nodes\":[]}");
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn extracts_comfy_prompt_fields() {
         let raw = r#"{"21":{"inputs":{"prompt":"blue hair"},"class_type":"YEPrompt","_meta":{"title":"Positive"}},"17":{"inputs":{"prompt":"bad hands"},"class_type":"YEPrompt","_meta":{"title":"Negative"}},"9":{"inputs":{"steps":20,"cfg":4,"sampler_name":"euler","scheduler":"simple","seed":42},"class_type":"KSampler"}}"#;
         let mut metadata = ImageMetadata::default();
+        extract_comfy_metadata(raw, &mut metadata);
+        assert_eq!(metadata.prompt, "blue hair");
+        assert_eq!(metadata.negative_prompt, "bad hands");
+        assert_eq!(metadata.sampler, "euler");
+        assert_eq!(metadata.seed, "42");
+    }
+
+    #[test]
+    fn extracts_prompts_from_koharu_save_image() {
+        let raw = r#"{"21":{"inputs":{"text":"blue hair","clip":["28",0]},"class_type":"CLIPTextEncode","_meta":{"title":"Positive Prompt"}},"9":{"inputs":{"steps":20,"cfg":4,"sampler_name":"euler","scheduler":"simple","seed":42,"variation_seed":7},"class_type":"KoharuKSampler"},"5":{"inputs":{"positive":"blue hair","negative":"bad hands","seed":42},"class_type":"KoharuSaveImage"}}"#;
+        let mut metadata = ImageMetadata {
+            prompt: "blue hair\nNegative prompt: bad hands\nSteps: 20".to_string(),
+            ..ImageMetadata::default()
+        };
         extract_comfy_metadata(raw, &mut metadata);
         assert_eq!(metadata.prompt, "blue hair");
         assert_eq!(metadata.negative_prompt, "bad hands");
@@ -1058,6 +1181,9 @@ mod tests {
         let thumbnail = image::load_from_memory(&bytes).unwrap();
         assert_eq!(content_type, "image/jpeg");
         assert!(thumbnail.width() <= 400 && thumbnail.height() <= 400);
+        let on_disk = fs::read(files.thumbnail_path(&id).unwrap()).unwrap();
+        assert!(image::load_from_memory(&on_disk).is_err());
+        assert_eq!(files.read(&id, true).unwrap().0, bytes);
 
         let _ = fs::remove_file(source);
         let _ = fs::remove_file(files.thumbnail_path(&id).unwrap());

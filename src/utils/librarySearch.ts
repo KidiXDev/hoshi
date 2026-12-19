@@ -6,7 +6,7 @@ import type {
 } from '@/types/library';
 
 /** Every searchable string on an item, lowercased. */
-export function searchableText(item: LibraryItem): string {
+function searchableText(item: LibraryItem): string {
   const parts: unknown[] = [item.name, item.description];
   const data = (item.data ?? {}) as Partial<
     CharacterData & PromptData & LoraData

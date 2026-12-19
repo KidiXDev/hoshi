@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import SearchableSelect from '@/components/common/SearchableSelect.vue';
+import StudioBatchProgress from '@/components/layout/StudioBatchProgress.vue';
+import StudioFooter from '@/components/layout/StudioFooter.vue';
+import StudioItemStatus from '@/components/layout/StudioItemStatus.vue';
 import StudioToolbar from '@/components/layout/StudioToolbar.vue';
+import StudioViewportToolbar from '@/components/layout/StudioViewportToolbar.vue';
 import { useImageClipboard } from '@/composables/useImageClipboard';
-import ImageComparisonModes from '@/components/common/ImageComparisonModes.vue';
 import StudioLayout from '@/components/layout/StudioLayout.vue';
 import { resolveDynamicPromptWithSeed } from '@/utils/dynamicPrompt';
 import ImageBatchQueue from '@/components/common/ImageBatchQueue.vue';
@@ -17,30 +20,20 @@ import { resolveSeed } from '@/utils/seed';
 import { toRefs } from '@vueuse/core';
 import { computed, ref, useTemplateRef, watch } from 'vue';
 import {
-  AlertCircle,
   ArrowRight,
-  Check,
-  Copy,
-  Download,
-  Folder,
   Loader2,
-  Maximize2,
-  RefreshCw,
   Scaling,
   SlidersHorizontal,
   Sparkles
 } from '@lucide/vue';
-import ImageLightboxModal from '@/components/common/ImageLightboxModal.vue';
 import ImageDropOverlay from '@/components/common/ImageDropOverlay.vue';
 import ImageDropzone from '@/components/common/ImageDropzone.vue';
 import ImageMetadataBar from '@/components/common/ImageMetadataBar.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import NoticeBanner from '@/components/layout/NoticeBanner.vue';
 import StatusDot from '@/components/layout/StatusDot.vue';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Progress } from '@/components/ui/progress';
 import { Slider } from '@/components/ui/slider';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -51,16 +44,11 @@ import UltimateUpscaleSection from '@/components/template/UltimateUpscaleSection
 import WorkflowField from '@/components/template/WorkflowField.vue';
 import { useUltimateUpscaleStore } from '@/stores/ultimateUpscaleStore';
 import {
+  appendModelUpscaleStage,
   buildUltimateUpscalePrompt,
   ULTIMATE_UPSCALE_MAX_SCALE
 } from '../services/ultimateUpscaleWorkflow';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger
-} from '@/components/ui/tooltip';
 import { useComfyStore } from '../stores/comfyStore';
-import { useLauncherStore } from '../stores/launcherStore';
 import { BRAND_NAME } from '@/lib/brand';
 
 const { copySuccess, copyImageToClipboard } = useImageClipboard();
@@ -95,7 +83,6 @@ const isDragging = useImageDropZone(
   addFiles
 );
 const comfyStore = useComfyStore();
-const launcherStore = useLauncherStore();
 const ultimateStore = useUltimateUpscaleStore();
 
 const { state: preferences } = usePersistedState<UpscalerPreferences>(
@@ -176,24 +163,22 @@ function buildPrompt(imageName: string, scale: number) {
       filenamePrefix: prefix
     });
   }
-  return {
+  const prompt: Record<string, unknown> = {
     '1': {
       inputs: { image: imageName },
       class_type: 'LoadImage'
-    },
-    '2': {
-      inputs: {
-        image: ['1', 0],
-        upscale_model: upscaleModel.value,
-        upscale_by: scale
-      },
-      class_type: 'YEImageUpscale'
-    },
-    '3': {
-      inputs: { images: ['2', 0], filename_prefix: prefix },
-      class_type: 'SaveImage'
     }
   };
+  const upscaled = appendModelUpscaleStage(
+    prompt,
+    { image: ['1', 0], upscaleModel: upscaleModel.value, upscaleBy: scale },
+    '2'
+  );
+  prompt['3'] = {
+    inputs: { images: upscaled, filename_prefix: prefix },
+    class_type: 'SaveImage'
+  };
+  return prompt;
 }
 
 const { isSubmitting, queueBatch, retryItem } = useBatchRunner(batch, {
@@ -256,13 +241,15 @@ const targetDimensions = computed(() => {
   };
 });
 
+function estimateUpscaled(size?: number) {
+  return size ? Math.round(size * upscaleBy.value) : '?';
+}
+
 const resultSize = computed(() => {
   const item = activeItem.value;
-  const estimate = (size?: number) =>
-    size ? Math.round(size * upscaleBy.value) : '?';
   return {
-    width: item?.resultWidth || estimate(item?.width),
-    height: item?.resultHeight || estimate(item?.height)
+    width: item?.resultWidth || estimateUpscaled(item?.width),
+    height: item?.resultHeight || estimateUpscaled(item?.height)
   };
 });
 
@@ -291,7 +278,12 @@ function downloadResult() {
       :completed="completedItems.length"
       :processing="processingItems.length"
       :is-submitting="isSubmitting"
+      run-label="Upscale"
+      :run-icon="Sparkles"
+      :can-run="canQueue"
+      :ready-count="readyItems.length"
       @clear="clearItems"
+      @run="queueBatch"
       ><template #identity>
         <div
           class="border-primary/30 bg-primary/10 text-primary inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-semibold shadow-xs"
@@ -304,35 +296,8 @@ function downloadResult() {
           v-if="!comfyStore.isConnected"
           tone="amber"
           label="ComfyUI Offline"
-        />
-
-        <!-- Output Folder Quick Button -->
-        <Button
-          variant="ghost"
-          size="sm"
-          class="text-muted-foreground hover:text-foreground h-7 gap-1.5 px-2 text-xs"
-          title="Open ComfyUI Output Directory"
-          @click="launcherStore.openOutputFolder()"
-        >
-          <Folder class="h-3.5 w-3.5" />
-          <span>Outputs</span>
-        </Button> </template
-      ><template #action
-        ><Button
-          size="sm"
-          class="h-7 gap-1.5 text-xs font-semibold shadow-xs"
-          :disabled="!canQueue"
-          @click="queueBatch"
-        >
-          <Loader2 v-if="isSubmitting" class="h-3.5 w-3.5 animate-spin" />
-          <Sparkles v-else class="h-3.5 w-3.5" />
-          <span
-            >Upscale
-            {{ readyItems.length ? `(${readyItems.length})` : '' }}</span
-          >
-        </Button></template
-      ></StudioToolbar
-    >
+        /> </template
+    ></StudioToolbar>
 
     <!-- Main Workspace with Resizable Splitter Panels -->
     <StudioLayout>
@@ -402,7 +367,8 @@ function downloadResult() {
                 :disabled="!comfyStore.isConnected || isSubmitting"
               />
               <FieldDescription class="text-xs">
-                Model algorithm applied via yet_essential super-resolution.
+                The upscale model runs in ComfyUI, then the result is resized to
+                the chosen factor.
               </FieldDescription>
             </Field>
 
@@ -546,22 +512,10 @@ function downloadResult() {
               </span>
             </Button>
 
-            <!-- Progress Bar if batch is active -->
-            <div
+            <StudioBatchProgress
               v-if="processingItems.length > 0"
-              class="flex flex-col gap-1.5"
-            >
-              <div
-                class="flex items-center justify-between text-xs font-medium"
-              >
-                <span class="text-primary flex items-center gap-1.5">
-                  <Loader2 class="h-3 w-3 animate-spin" />
-                  Processing batch...
-                </span>
-                <span class="font-mono text-xs">{{ overallProgress }}%</span>
-              </div>
-              <Progress :model-value="overallProgress" class="h-1.5" />
-            </div>
+              :progress="overallProgress"
+            />
           </section>
 
           <!-- 2. Batch Queue Management Section -->
@@ -588,84 +542,17 @@ function downloadResult() {
       <div
         class="border-border bg-card/80 flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border backdrop-blur-xs"
       >
-        <!-- Viewport Toolbar -->
-        <div
-          class="border-border bg-card/90 flex h-10 shrink-0 items-center justify-between border-b px-3 backdrop-blur-xs"
-        >
-          <div class="flex items-center gap-2">
-            <div v-if="activeItem" class="flex items-center gap-2">
-              <span class="max-w-44 truncate text-xs font-semibold">
-                {{ activeItem.file.name }}
-              </span>
-              <Badge
-                v-if="activeItem.status === 'done'"
-                variant="outline"
-                class="border-emerald-500/30 bg-emerald-500/10 font-mono text-xs text-emerald-400"
-              >
-                {{ completedScale }}× Completed
-              </Badge>
-            </div>
-
-            <div v-if="activeItem?.resultUrl" class="bg-border h-3.5 w-px" />
-
-            <ImageComparisonModes
-              v-if="activeItem?.resultUrl"
-              v-model="viewMode"
-            />
-          </div>
-
-          <div class="flex items-center gap-1">
-            <template v-if="activeItem">
-              <Tooltip v-if="activeItem.resultUrl">
-                <TooltipTrigger as-child>
-                  <Button
-                    variant="ghost"
-                    size="iconSm"
-                    class="h-7 w-7"
-                    @click="copyImageToClipboard(activeItem.resultUrl)"
-                  >
-                    <Check
-                      v-if="copySuccess"
-                      class="h-3.5 w-3.5 text-emerald-400"
-                    />
-                    <Copy v-else class="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent
-                  >Copy Upscaled Image to Clipboard</TooltipContent
-                >
-              </Tooltip>
-
-              <Tooltip v-if="activeItem.resultUrl">
-                <TooltipTrigger as-child>
-                  <Button
-                    variant="ghost"
-                    size="iconSm"
-                    class="h-7 w-7"
-                    @click="downloadResult"
-                  >
-                    <Download class="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Download Upscaled Image</TooltipContent>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger as-child>
-                  <Button
-                    variant="ghost"
-                    size="iconSm"
-                    class="h-7 w-7"
-                    @click="isLightboxOpen = true"
-                  >
-                    <Maximize2 class="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Fullscreen Lightbox Inspector</TooltipContent>
-              </Tooltip>
-            </template>
-          </div>
-        </div>
+        <StudioViewportToolbar
+          v-model:view-mode="viewMode"
+          :item="activeItem"
+          :copied="copySuccess"
+          copy-label="Copy Upscaled Image to Clipboard"
+          download-label="Download Upscaled Image"
+          :completed-label="`${completedScale}× Completed`"
+          @copy="copyImageToClipboard"
+          @download="downloadResult"
+          @fullscreen="isLightboxOpen = true"
+        />
 
         <!-- Viewport Stage Area -->
         <div
@@ -695,52 +582,13 @@ function downloadResult() {
               <template #result-label>
                 Upscaled ({{ resultSize.width }}×{{ resultSize.height }})
               </template>
-              <!-- Processing Overlay Animation -->
-              <div
-                v-if="
-                  activeItem.status === 'uploading' ||
-                  activeItem.status === 'queued'
-                "
-                class="bg-background/70 absolute inset-0 flex flex-col items-center justify-center gap-3 backdrop-blur-xs"
-              >
-                <div
-                  class="border-primary/30 bg-primary/10 flex h-14 w-14 items-center justify-center rounded-2xl border shadow-lg"
-                >
-                  <Loader2 class="text-primary h-7 w-7 animate-spin" />
-                </div>
-                <div class="text-center">
-                  <p class="text-sm font-bold">
-                    {{
-                      activeItem.status === 'uploading'
-                        ? 'Uploading image...'
-                        : 'Enhancing with AI Super-Resolution...'
-                    }}
-                  </p>
-                  <p class="text-muted-foreground font-mono text-xs">
-                    Model: {{ upscaleModel || 'Selected Model' }}
-                  </p>
-                </div>
-              </div>
-
-              <!-- Error Notification Banner -->
-              <div
-                v-if="activeItem.status === 'error'"
-                class="border-destructive/40 bg-destructive/10 text-destructive absolute right-4 bottom-4 left-4 flex items-center justify-between rounded-lg border p-3 text-xs"
-              >
-                <div class="flex items-center gap-2">
-                  <AlertCircle class="h-4 w-4 shrink-0" />
-                  <span>{{ activeItem.error || 'Upscale failed.' }}</span>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  class="border-destructive/40 h-7 text-xs"
-                  @click="retryItem(activeItem)"
-                >
-                  <RefreshCw class="mr-1 h-3 w-3" />
-                  Retry
-                </Button>
-              </div>
+              <StudioItemStatus
+                :item="activeItem"
+                processing-label="Enhancing with AI Super-Resolution..."
+                :detail="`Model: ${upscaleModel || 'Selected Model'}`"
+                error-fallback="Upscale failed."
+                @retry="retryItem(activeItem)"
+              />
             </ImageComparison>
           </template>
         </div>
@@ -765,54 +613,13 @@ function downloadResult() {
       </div>
     </StudioLayout>
 
-    <!-- Offline Connection Warning Toast -->
-    <NoticeBanner v-if="!comfyStore.isConnected" class="mx-3 mb-2 shadow-sm">
-      <span>
-        ComfyUI server is offline. Start the server from the launcher or
-        titlebar to run upscaling jobs.
-      </span>
-      <template #actions>
-        <Button
-          size="sm"
-          variant="outline"
-          class="h-6.5 border-amber-500/40 text-xs text-amber-300 hover:bg-amber-500/20"
-          @click="comfyStore.fetchDiscovery()"
-        >
-          <RefreshCw class="mr-1 h-3 w-3" />
-          Reconnect
-        </Button>
-      </template>
-    </NoticeBanner>
-
-    <!-- Fullscreen Lightbox Inspector Modal -->
-    <ImageLightboxModal
-      v-model:open="isLightboxOpen"
-      :src="activeItem?.resultUrl || activeItem?.previewUrl"
-      :title="activeItem?.file.name"
-    >
-      <template #actions>
-        <Button
-          v-if="activeItem?.resultUrl"
-          size="iconSm"
-          variant="ghost"
-          class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-          title="Copy Image"
-          @click="copyImageToClipboard(activeItem.resultUrl)"
-        >
-          <Check v-if="copySuccess" class="h-4 w-4 text-emerald-400" />
-          <Copy v-else class="h-4 w-4" />
-        </Button>
-        <Button
-          v-if="activeItem?.resultUrl"
-          size="iconSm"
-          variant="ghost"
-          class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-          title="Download PNG"
-          @click="downloadResult"
-        >
-          <Download class="h-4 w-4" />
-        </Button>
-      </template>
-    </ImageLightboxModal>
+    <StudioFooter
+      v-model:lightbox-open="isLightboxOpen"
+      :item="activeItem"
+      :copied="copySuccess"
+      offline-task="run upscaling jobs"
+      @copy="copyImageToClipboard"
+      @download="downloadResult"
+    />
   </div>
 </template>

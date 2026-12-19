@@ -2,15 +2,26 @@ import { isStepCount, streamText, tool } from 'ai';
 import { defineStore } from 'pinia';
 import { computed, reactive, ref } from 'vue';
 import { z } from 'zod';
-import { buildAssistantSystemPrompt } from '../data/aiPrompts';
 import {
+  buildAssistantSystemPrompt,
+  buildPromptStudioContext
+} from '../data/aiPrompts';
+import {
+  createAiProfile,
   cutOffMessage,
   DEFAULT_AI_CONFIG,
   fetchAvailableModels,
+  findProfile,
   generateChatTitle,
-  getOpenRouterModel,
+  getLanguageModel,
+  isProfileConfigured,
+  missingConfigMessage,
+  normalizeAiConfig,
   POPULAR_MODELS,
-  profileInstructions
+  profileInstructions,
+  resolveTask,
+  samplingOptions,
+  supportsReasoning
 } from '../services/aiService';
 import {
   searchArtists,
@@ -18,9 +29,20 @@ import {
   searchCopyrights
 } from '../services/animadexApi';
 import { loadAppData, saveAppData } from '../services/appStorage';
+import { characterDataTools } from '../services/characterDataTools';
+import {
+  inlineChatImages,
+  prepareMentionImages,
+  pruneChatImages,
+  storeChatImages
+} from '../services/chatImages';
 import { LibraryService } from '../services/libraryService';
+import { mossCatalogTools } from '../services/mossCatalogTools';
 import type {
   AiConfig,
+  AiProfile,
+  AiProviderKind,
+  AiTask,
   ChatMessage,
   ChatMessageAttachment,
   ChatMessageMention,
@@ -31,9 +53,12 @@ import type {
   ToolName
 } from '../types/ai';
 import type { CharacterData } from '../types/library';
-import { toModelMessages } from '../utils/aiHistory';
+import {
+  limitChatContext,
+  sanitizeLegacySessionInvocations,
+  toModelMessages
+} from '../utils/aiHistory';
 import { supportsVision } from '../utils/aiMentions';
-import { downscaledDataUrl } from '../utils/imageFiles';
 import { searchCharacterEntries } from '../utils/librarySearch';
 import { mossLayoutToDraft } from '../utils/mossLayout';
 import { useComfyStore } from './comfyStore';
@@ -48,49 +73,20 @@ const READ_ONLY_TOOLS: ToolName[] = [
   'inspect_current_prompt',
   'search_animadex',
   'retrieve_animadex_tag_by_id',
-  'search_character_library'
+  'search_character_library',
+  'search_character_data',
+  'roll_character_look',
+  'search_moss_catalog'
 ];
 const NOOP = () => {};
 
-function sanitizeLegacySessionInvocations(session: ChatSession) {
-  for (const msg of session.messages) {
-    if (msg.toolInvocations) {
-      for (const inv of msg.toolInvocations) {
-        if (inv.state === 'pending' || inv.state === 'building')
-          inv.state = 'rejected';
-        if (inv.name === 'inspect_current_prompt') {
-          inv.state = 'applied';
-        }
-      }
-    }
-    for (const part of msg.parts ?? []) {
-      if (
-        part.type === 'tool' &&
-        (part.invocation.state === 'pending' ||
-          part.invocation.state === 'building')
-      )
-        part.invocation.state = 'rejected';
-    }
-    // Synthesize chronological parts for legacy messages if not present
-    if (!msg.parts || msg.parts.length === 0) {
-      const parts: ChatMessagePart[] = [];
-      if (msg.reasoning) {
-        parts.push({
-          type: 'reasoning',
-          text: msg.reasoning,
-          isComplete: true
-        });
-      }
-      if (msg.toolInvocations && msg.toolInvocations.length > 0) {
-        for (const inv of msg.toolInvocations) {
-          parts.push({ type: 'tool', invocation: inv });
-        }
-      }
-      if (msg.content) {
-        parts.push({ type: 'text', text: msg.content });
-      }
-      msg.parts = parts;
-    }
+function normalizePromptLineBreaks(prompt: string): string {
+  if (!prompt.includes('\\n')) return prompt;
+  try {
+    JSON.parse(prompt);
+    return prompt;
+  } catch {
+    return prompt.replaceAll(/\\r\\n|\\n/gu, '\n');
   }
 }
 
@@ -112,70 +108,15 @@ function appendReasoningPart(parts: ChatMessagePart[], text: string) {
   }
 }
 
-function limitChatContext<T extends { role: string; content: unknown }>(
-  messages: T[],
-  tokenLimit: number
-): T[] {
-  // ponytail: token estimate is enough for budgeting; use a model tokenizer if exact limits become necessary.
-  const characterBudget = Math.max(1, tokenLimit) * 4;
-  let usedCharacters = 0;
-  let startIndex = messages.length - 1;
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const content = messages[index].content;
-    const characterCount =
-      typeof content === 'string'
-        ? content.length
-        : JSON.stringify(content).length;
-    if (
-      index < messages.length - 1 &&
-      usedCharacters + characterCount > characterBudget
-    )
-      break;
-    usedCharacters += characterCount;
-    startIndex = index;
-  }
-  while (
-    startIndex < messages.length - 1 &&
-    messages[startIndex].role !== 'user'
-  )
-    startIndex++;
-  return messages.slice(startIndex);
-}
-
-async function prepareMentionImages(
-  mentions: ChatMessageMention[],
-  canUseVision: boolean
-) {
-  return await Promise.all(
-    mentions.map(async (mention) => {
-      if (
-        !canUseVision ||
-        !mention.includeImage ||
-        !mention.imageUrl ||
-        mention.imageDataUrl
-      )
-        return mention;
-      try {
-        const response = await fetch(mention.imageUrl);
-        if (!response.ok) throw new Error('Image request failed');
-        const imageDataUrl = await downscaledDataUrl(await response.blob());
-        return { ...mention, imageDataUrl, imageUnavailable: false };
-      } catch {
-        return { ...mention, imageUnavailable: true };
-      }
-    })
-  );
-}
-
 export const useAiStore = defineStore('ai', () => {
   const workflowStore = useWorkflowStore();
   const comfyStore = useComfyStore();
 
-  const config = ref<AiConfig>({ ...DEFAULT_AI_CONFIG });
+  const config = ref<AiConfig>(normalizeAiConfig(DEFAULT_AI_CONFIG));
   const sessions = ref<ChatSession[]>([]);
   const activeSessionId = ref<string>('');
   const isDrawerOpen = ref(false);
-  const models = ref<OpenRouterModel[]>([...POPULAR_MODELS]);
+  const modelsByProfile = ref<Record<string, OpenRouterModel[]>>({});
   const isLoadingModels = ref(false);
   const isGenerating = ref(false);
   const draftMentions = ref<ChatMessageMention[]>([]);
@@ -190,7 +131,50 @@ export const useAiStore = defineStore('ai', () => {
     }
   >();
 
-  const hasApiKey = computed(() => !!config.value.apiKey.trim());
+  const activeProfile = computed(() => findProfile(config.value));
+  const isConfigured = computed(() => isProfileConfigured(activeProfile.value));
+
+  function modelsFor(profileId = activeProfile.value.id): OpenRouterModel[] {
+    const profile = findProfile(config.value, profileId);
+    return (
+      modelsByProfile.value[profile.id] ??
+      (profile.provider === 'openrouter' ? POPULAR_MODELS : [])
+    );
+  }
+
+  const models = computed(() => modelsFor());
+
+  function modelInfoFor(
+    profile: AiProfile,
+    modelId = profile.selectedModel
+  ): OpenRouterModel | undefined {
+    const listed = modelsFor(profile.id).find((m) => m.id === modelId);
+    if (profile.provider === 'openrouter') return listed;
+    if (!modelId) return;
+    return {
+      ...listed,
+      id: modelId,
+      name: listed?.name ?? modelId,
+      architecture: {
+        input_modalities: profile.visionSupport ? ['text', 'image'] : ['text']
+      }
+    };
+  }
+
+  function canReason(profile: AiProfile, modelId = profile.selectedModel) {
+    return (
+      profile.provider === 'openai-compatible' ||
+      supportsReasoning(modelInfoFor(profile, modelId))
+    );
+  }
+
+  function taskTarget(task: AiTask) {
+    const target = resolveTask(config.value, task);
+    return {
+      ...target,
+      modelInfo: modelInfoFor(target.profile, target.modelId)
+    };
+  }
 
   const activeSession = computed<ChatSession | undefined>(() => {
     if (sessions.value.length === 0) return;
@@ -202,19 +186,12 @@ export const useAiStore = defineStore('ai', () => {
     return activeSession.value?.messages || [];
   });
 
-  const selectedModelInfo = computed<OpenRouterModel | undefined>(() => {
-    return models.value.find((m) => m.id === config.value.selectedModel);
-  });
+  const selectedModelInfo = computed(() => modelInfoFor(activeProfile.value));
 
   async function loadConfig() {
     try {
-      const saved = await loadAppData<Partial<AiConfig>>('ai_config');
-      if (saved) {
-        config.value = {
-          ...DEFAULT_AI_CONFIG,
-          ...saved
-        };
-      }
+      const saved = await loadAppData<object>('ai_config');
+      if (saved) config.value = normalizeAiConfig(saved);
     } catch (err) {
       console.warn('Failed to load AI config:', err);
     }
@@ -228,6 +205,52 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
+  function addProfile(provider: AiProviderKind, base?: Partial<AiProfile>) {
+    const profile = createAiProfile(provider, base);
+    config.value.profiles.push(profile);
+    config.value.activeProfileId = profile.id;
+    void saveConfig();
+    void refreshModels(false, profile.id);
+    return profile;
+  }
+
+  function duplicateProfile(id: string) {
+    const source = findProfile(config.value, id);
+    return addProfile(source.provider, {
+      ...source,
+      name: `${source.name} copy`
+    });
+  }
+
+  function removeProfile(id: string) {
+    if (config.value.profiles.length <= 1) return;
+    config.value.profiles = config.value.profiles.filter((p) => p.id !== id);
+    for (const override of Object.values(config.value.overrides)) {
+      if (override.profileId === id) {
+        override.profileId = '';
+        override.model = '';
+      }
+    }
+    if (config.value.activeProfileId === id)
+      config.value.activeProfileId = config.value.profiles[0].id;
+    delete modelsByProfile.value[id];
+    void saveConfig();
+  }
+
+  function setActiveProfile(id: string) {
+    if (!config.value.profiles.some((p) => p.id === id)) return;
+    config.value.activeProfileId = id;
+    void saveConfig();
+    if (!modelsByProfile.value[id]) void refreshModels(false, id);
+  }
+
+  function setTaskModel(task: AiTask, modelId: string) {
+    const override = config.value.overrides[task];
+    if (override.profileId || override.model) override.model = modelId;
+    else activeProfile.value.selectedModel = modelId;
+    void saveConfig();
+  }
+
   async function loadChatSessions() {
     try {
       const saved = await loadAppData<ChatSession[]>('chat_sessions');
@@ -235,6 +258,7 @@ export const useAiStore = defineStore('ai', () => {
         // Sanitize any legacy inspect_current_prompt that might have been saved as 'pending'
         saved.forEach((s) => sanitizeLegacySessionInvocations(s));
         sessions.value = saved;
+        void moveInlineImagesToFiles();
         if (
           !activeSessionId.value ||
           !sessions.value.some((s) => s.id === activeSessionId.value)
@@ -252,9 +276,22 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
+  async function moveInlineImagesToFiles() {
+    try {
+      if (await storeChatImages(sessions.value)) await saveChatSessions();
+      await pruneChatImages(sessions.value);
+    } catch (err) {
+      console.warn('Failed to move chat images to files:', err);
+    }
+  }
+
   async function saveChatSessions() {
     try {
-      // Serialize sessions, ensuring not to save transient state
+      await storeChatImages(sessions.value);
+    } catch (err) {
+      console.warn('Failed to move chat images to files:', err);
+    }
+    try {
       await saveAppData('chat_sessions', sessions.value);
     } catch (err) {
       console.error('Failed to save chat sessions to chat.dat:', err);
@@ -363,8 +400,8 @@ export const useAiStore = defineStore('ai', () => {
     const session = activeSession.value;
     const text = content.trim();
     if (!session || !text || isGenerating.value) return;
-    if (!config.value.apiKey.trim())
-      throw new Error('OpenRouter API key is not configured.');
+    if (!isConfigured.value)
+      throw new Error(missingConfigMessage(activeProfile.value));
     const index = session.messages.findIndex(
       (message) => message.id === messageId && message.role === 'user'
     );
@@ -375,13 +412,12 @@ export const useAiStore = defineStore('ai', () => {
     await sendMessage(text, attachments, mentions);
   }
 
-  async function refreshModels(force = false) {
+  async function refreshModels(force = false, profileId?: string) {
+    const profile = findProfile(config.value, profileId);
     isLoadingModels.value = true;
     try {
-      const list = await fetchAvailableModels(config.value.apiKey, force);
-      if (list && list.length > 0) {
-        models.value = list;
-      }
+      const list = await fetchAvailableModels(profile, force);
+      if (list.length > 0) modelsByProfile.value[profile.id] = list;
     } catch (err) {
       console.warn('Error refreshing models:', err);
     } finally {
@@ -432,10 +468,8 @@ export const useAiStore = defineStore('ai', () => {
     mentions: ChatMessageMention[] = []
   ) {
     if (isGenerating.value) return;
-    if (!config.value.apiKey.trim()) {
-      throw new Error(
-        'OpenRouter API key is not configured. Please set it in Settings or the AI Drawer.'
-      );
+    if (!isConfigured.value) {
+      throw new Error(missingConfigMessage(activeProfile.value));
     }
 
     let session = activeSession.value;
@@ -485,10 +519,16 @@ export const useAiStore = defineStore('ai', () => {
     const signal = currentAbortController.signal;
 
     try {
-      const model = getOpenRouterModel(config.value, selectedModelInfo.value);
+      const profile = activeProfile.value;
+      const model = getLanguageModel(
+        profile,
+        profile.selectedModel,
+        selectedModelInfo.value
+      );
       const systemPrompt = buildAssistantSystemPrompt(
         profileInstructions(config.value, workflowStore.profile).assistant,
-        workflowStore.profile
+        workflowStore.profile,
+        buildPromptStudioContext(workflowStore)
       );
 
       const getOrCreateInvocation = (
@@ -519,9 +559,11 @@ export const useAiStore = defineStore('ai', () => {
       };
       let approvalTail = Promise.resolve();
 
-      const coreMessages = toModelMessages(
-        session.messages.slice(0, -1),
-        supportsVision(selectedModelInfo.value)
+      const coreMessages = await inlineChatImages(
+        toModelMessages(
+          session.messages.slice(0, -1),
+          supportsVision(selectedModelInfo.value)
+        )
       );
 
       const executeStudioTool = async (
@@ -533,6 +575,8 @@ export const useAiStore = defineStore('ai', () => {
         toolCallId: string
       ) => {
         signal.throwIfAborted();
+        if (typeof input.prompt === 'string')
+          input = { ...input, prompt: normalizePromptLineBreaks(input.prompt) };
         const inv = getOrCreateInvocation(
           toolCallId,
           name,
@@ -641,6 +685,7 @@ export const useAiStore = defineStore('ai', () => {
           execute: async () => {
             const layout = isMoss ? mossLayoutToDraft(workflowStore) : null;
             return {
+              ...buildPromptStudioContext(workflowStore),
               positivePrompt: workflowStore.positivePrompt || '',
               negativePrompt: workflowStore.negativePrompt || '',
               ...(layout ? { layout } : {})
@@ -666,6 +711,10 @@ export const useAiStore = defineStore('ai', () => {
             return searchCharacters({ q: query, page, sort: 'count' });
           }
         }),
+
+        ...characterDataTools,
+
+        ...mossCatalogTools,
 
         retrieve_animadex_tag_by_id: tool({
           description:
@@ -697,9 +746,13 @@ export const useAiStore = defineStore('ai', () => {
         }),
 
         inject_positive_prompt: tool({
-          description: `Use this for requests to create an image or create, improve, replace, or apply the studio positive prompt. Writing prompt text in chat does not apply it. For edits, inspect the current prompt first.${isMoss ? ' A Layout draft JSON object replaces the layout boxes, the scene caption, and the canvas size.' : ''} The UI displays the full prompt and handles approval; after success, confirm briefly without repeating it. Wait for this result before calling generation. Do not use for explicitly text-only drafts or explanations.`,
+          description: `Use only when the user asks to apply a prompt, edit the current studio prompt, or create an image. Requests to write, draft, or create prompt text alone are text-only. Inspect the current prompt before editing it.${isMoss ? ' A Layout draft JSON object replaces the layout boxes, the scene caption, and the canvas size.' : ''} The UI displays the full prompt and handles approval. After success, confirm briefly without repeating it. Wait for this result before calling generation.`,
           inputSchema: z.object({
-            prompt: z.string().describe('New or enhanced positive prompt text'),
+            prompt: z
+              .string()
+              .describe(
+                'Complete positive prompt containing only drawable detail, readable without the character research, earlier prompt, or request'
+              ),
             reason: z
               .string()
               .optional()
@@ -790,15 +843,13 @@ export const useAiStore = defineStore('ai', () => {
         messages: limitChatContext(
           coreMessages,
           Math.min(
-            config.value.contextTokenLimit,
-            selectedModelInfo.value?.context_length ??
-              config.value.contextTokenLimit
+            profile.contextTokenLimit,
+            selectedModelInfo.value?.context_length ?? profile.contextTokenLimit
           )
         ),
         tools,
-        temperature: config.value.temperature,
-        maxOutputTokens: config.value.maxOutputTokens,
-        stopWhen: isStepCount(5),
+        ...samplingOptions(profile),
+        stopWhen: isStepCount(Math.max(1, config.value.maxToolSteps)),
         abortSignal: currentAbortController.signal
       });
 
@@ -835,9 +886,7 @@ export const useAiStore = defineStore('ai', () => {
           assistantMsg.currentStep =
             toolName === 'inspect_current_prompt'
               ? 'inspecting'
-              : toolName === 'search_animadex' ||
-                  toolName === 'retrieve_animadex_tag_by_id' ||
-                  toolName === 'search_character_library'
+              : READ_ONLY_TOOLS.includes(toolName)
                 ? 'searching'
                 : toolName === 'queue_generation'
                   ? 'queueing'
@@ -894,7 +943,7 @@ export const useAiStore = defineStore('ai', () => {
         } else if (part.type === 'error') {
           throw part.error;
         } else if (part.type === 'finish' && part.finishReason === 'length') {
-          const cutOffNotice = `\n\n*(${cutOffMessage(config.value.maxOutputTokens)})*`;
+          const cutOffNotice = `\n\n*(${cutOffMessage(profile.maxOutputTokens)})*`;
           assistantMsg.content += cutOffNotice;
           appendTextPart(assistantMsg.parts, cutOffNotice);
         }
@@ -977,11 +1026,21 @@ export const useAiStore = defineStore('ai', () => {
     isGenerating,
     draftMentions,
     isLoaded,
-    hasApiKey,
+    activeProfile,
+    isConfigured,
     selectedModelInfo,
+    modelsFor,
+    modelInfoFor,
+    canReason,
+    taskTarget,
     init,
     loadConfig,
     saveConfig,
+    addProfile,
+    duplicateProfile,
+    removeProfile,
+    setActiveProfile,
+    setTaskModel,
     loadChatSessions,
     saveChatSessions,
     createSession,

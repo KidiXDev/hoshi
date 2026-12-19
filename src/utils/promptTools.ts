@@ -328,7 +328,7 @@ function normalizeTerm(term: string): string {
  * Every normalized tag in a prompt, including tags inside `{a|b}` groups so
  * a trigger word counts as present whichever option is picked.
  */
-export function promptTermSet(prompt: string): Set<string> {
+function promptTermSet(prompt: string): Set<string> {
   const terms = new Set<string>();
   const add = (value: string) => {
     const normalized = normalizeTerm(value);

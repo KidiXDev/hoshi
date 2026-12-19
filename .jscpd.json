@@ -1,0 +1,10 @@
+{
+  "path": ["src", "comfyui-koharu-bridge"],
+  "format": ["typescript", "vue", "python", "javascript"],
+  "ignore": ["**/components/ui/**", "**/*.test.ts", "**/test/**"],
+  "ignorePattern": ["(?m)^import\\s[^;]*;"],
+  "reporters": ["console"],
+  "minLines": 8,
+  "minTokens": 70,
+  "threshold": 0
+}

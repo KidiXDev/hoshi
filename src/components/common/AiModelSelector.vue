@@ -23,6 +23,7 @@ import { useAiStore } from '../../stores/aiStore';
 
 interface Props {
   modelValue?: string;
+  profileId?: string;
   compact?: boolean;
   disabled?: boolean;
   placeholder?: string;
@@ -31,6 +32,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   modelValue: undefined,
+  profileId: undefined,
   compact: false,
   disabled: false,
   placeholder: 'Select model',
@@ -48,17 +50,31 @@ const searchQuery = ref('');
 const searchInputRef = ref<HTMLInputElement | null>(null);
 
 type CategoryFilter =
-  'all' | 'vision' | 'google' | 'anthropic' | 'openai' | 'deepseek' | 'meta';
+  | 'all'
+  | 'vision'
+  | 'google'
+  | 'anthropic'
+  | 'openai'
+  | 'deepseek'
+  | 'meta';
 
 const activeCategory = ref<CategoryFilter>('all');
 
+const profile = computed(
+  () =>
+    aiStore.config.profiles.find((p) => p.id === props.profileId) ??
+    aiStore.activeProfile
+);
+const isOpenRouter = computed(() => profile.value.provider === 'openrouter');
+const profileModels = computed(() => aiStore.modelsFor(profile.value.id));
+
 const currentModelId = computed<string>(() => {
-  return props.modelValue ?? aiStore.config.selectedModel;
+  return props.modelValue ?? profile.value.selectedModel;
 });
 
-const currentModelInfo = computed<OpenRouterModel | undefined>(() => {
-  return aiStore.models.find((m) => m.id === currentModelId.value);
-});
+const currentModelInfo = computed<OpenRouterModel | undefined>(() =>
+  aiStore.modelInfoFor(profile.value, currentModelId.value)
+);
 
 const categories: Array<{ id: CategoryFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -71,7 +87,7 @@ const categories: Array<{ id: CategoryFilter; label: string }> = [
 ];
 
 const filteredModels = computed<OpenRouterModel[]>(() => {
-  let list = aiStore.models;
+  let list = profileModels.value;
 
   if (activeCategory.value === 'vision') {
     list = list.filter((m) =>
@@ -105,14 +121,14 @@ const filteredModels = computed<OpenRouterModel[]>(() => {
 const canUseCustomModel = computed<boolean>(() => {
   const q = searchQuery.value.trim();
   if (!q) return false;
-  return !aiStore.models.some((m) => m.id.toLowerCase() === q.toLowerCase());
+  return !profileModels.value.some(
+    (m) => m.id.toLowerCase() === q.toLowerCase()
+  );
 });
 
 function handleSelectModel(id: string) {
-  aiStore.config.selectedModel = id;
   emit('update:modelValue', id);
   emit('change', id);
-  void aiStore.saveConfig();
   isOpen.value = false;
   searchQuery.value = '';
 }
@@ -202,6 +218,7 @@ watch(isOpen, (open) => {
 
       <!-- Category Filter Pills -->
       <div
+        v-if="isOpenRouter"
         class="border-border/40 bg-muted/20 flex items-center gap-1 overflow-x-auto border-b px-2 py-1.5"
       >
         <button
@@ -289,7 +306,11 @@ watch(isOpen, (open) => {
           v-if="filteredModels.length === 0 && !canUseCustomModel"
           class="text-muted-foreground py-6 text-center text-xs"
         >
-          No models found matching "{{ searchQuery }}"
+          {{
+            searchQuery
+              ? `No models found matching "${searchQuery}"`
+              : 'No models listed. Type a model ID to use it.'
+          }}
         </div>
       </div>
 
@@ -302,8 +323,8 @@ watch(isOpen, (open) => {
           type="button"
           :disabled="aiStore.isLoadingModels"
           class="hover:text-foreground flex cursor-pointer items-center gap-1 text-xs transition-colors disabled:opacity-50"
-          title="Refresh model list from OpenRouter"
-          @click="aiStore.refreshModels(true)"
+          :title="`Refresh model list for ${profile.name}`"
+          @click="aiStore.refreshModels(true, profile.id)"
         >
           <RefreshCw
             class="h-3 w-3"

@@ -1,4 +1,4 @@
-export interface AnimaDexLora {
+interface AnimaDexLora {
   name: string;
   url?: string;
   thumb?: string;
@@ -41,7 +41,7 @@ export interface AnimaDexCopyright {
   has_image: boolean;
 }
 
-export interface AnimaDexPaginatedResponse<T> {
+interface AnimaDexPaginatedResponse<T> {
   total: number;
   page: number;
   page_size: number;
@@ -55,7 +55,7 @@ export type ArtistSearchResponse = AnimaDexPaginatedResponse<AnimaDexArtist>;
 export type CopyrightSearchResponse =
   AnimaDexPaginatedResponse<AnimaDexCopyright>;
 
-export interface AnimaDexFacetValue {
+interface AnimaDexFacetValue {
   value: string;
   label: string;
   count: number;

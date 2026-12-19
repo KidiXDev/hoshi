@@ -1,3 +1,5 @@
+use crate::civitai::safe_filename;
+use crate::model_manager::{is_model_file, ModelIndex};
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::StatusCode;
@@ -61,6 +63,7 @@ pub struct NewDownload {
 
 #[derive(Default)]
 struct JobControl {
+    model_path: String,
     cancelled: AtomicBool,
     paused: AtomicBool,
     suspended: AtomicBool,
@@ -145,10 +148,49 @@ fn content_range_total(value: &str) -> Option<u64> {
 const MAX_STREAM_RETRIES: u64 = 3;
 
 const EXPIRED_LINK: &str =
-    "Download link expired and Civitai could not issue a new one, so this download cannot be continued.";
+    "The download link expired or was refused and no new one could be issued, so this download cannot be continued.";
 
 fn is_expired_link(status: StatusCode) -> bool {
     matches!(status.as_u16(), 400 | 401 | 403 | 404 | 410)
+}
+
+fn is_being_written(inner: &Inner, model_path: &str) -> bool {
+    inner.jobs.values().any(|job| job.model_path == model_path)
+        || inner.records.iter().any(|record| {
+            record.model_path == model_path
+                && matches!(record.status.as_str(), "active" | "waiting" | "paused")
+        })
+}
+
+fn open_partial(
+    partial_path: &Path,
+    completed: u64,
+    hasher: &mut Sha256,
+    buffer: &mut [u8],
+) -> Result<File, String> {
+    if completed > 0 {
+        let mut partial = File::open(partial_path)
+            .map_err(|e| e.to_string())?
+            .take(completed);
+        loop {
+            let read = partial.read(buffer).map_err(|e| e.to_string())?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(completed == 0)
+        .open(partial_path)
+        .map_err(|e| e.to_string())?;
+    if completed > 0 {
+        file.seek(SeekFrom::Start(completed))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(file)
 }
 
 fn request_from(client: &Client, url: &str, offset: u64) -> Result<Response, String> {
@@ -205,7 +247,10 @@ impl DownloadManager {
             if inner.suspended || inner.jobs.contains_key(&record.gid) {
                 return;
             }
-            let control = Arc::new(JobControl::default());
+            let control = Arc::new(JobControl {
+                model_path: record.model_path.clone(),
+                ..JobControl::default()
+            });
             control
                 .paused
                 .store(record.status == "paused", Ordering::Relaxed);
@@ -291,21 +336,8 @@ impl DownloadManager {
             .unwrap_or(0);
         let mut response = Some(first);
         let mut hasher = Sha256::new();
-        if completed > 0 {
-            let mut partial = File::open(&partial_path).map_err(|e| e.to_string())?;
-            std::io::copy(&mut (&mut partial).take(completed), &mut hasher)
-                .map_err(|e| e.to_string())?;
-        }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(completed == 0)
-            .open(&partial_path)
-            .map_err(|e| e.to_string())?;
-        if completed > 0 {
-            file.seek(SeekFrom::Start(completed))
-                .map_err(|e| e.to_string())?;
-        }
+        let mut buffer = vec![0_u8; 256 * 1024];
+        let mut file = open_partial(&partial_path, completed, &mut hasher, &mut buffer)?;
         self.update_record(
             app,
             &record.gid,
@@ -320,7 +352,6 @@ impl DownloadManager {
             true,
         );
 
-        let mut buffer = [0_u8; 256 * 1024];
         let mut speed_bytes = 0_u64;
         let mut speed_at = Instant::now();
         let mut retries = 0;
@@ -407,7 +438,7 @@ impl DownloadManager {
         }
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
-        let sha256 = format!("{:x}", hasher.finalize());
+        let sha256 = hex::encode(hasher.finalize());
         if record
             .expected_sha256
             .as_deref()
@@ -448,7 +479,7 @@ impl DownloadManager {
             load_history(&mut inner, app)?;
             if let Some(pos) = inner.records.iter().position(|record| {
                 record.version_id == download.version_id
-                    && record.file_name == download.file_name
+                    && Path::new(&record.model_path) == download.model_path
                     && !matches!(record.status.as_str(), "error" | "removed")
             }) {
                 let existing = &inner.records[pos];
@@ -459,10 +490,7 @@ impl DownloadManager {
                 }
             }
             let model_path = download.model_path.to_string_lossy().to_string();
-            if inner.records.iter().any(|record| {
-                record.model_path == model_path
-                    && matches!(record.status.as_str(), "active" | "waiting" | "paused")
-            }) {
+            if is_being_written(&inner, &model_path) {
                 return Err(format!("Another download is already writing {model_path}."));
             }
             let created_at = SystemTime::now()
@@ -544,6 +572,36 @@ impl DownloadManager {
             control.paused.store(paused, Ordering::Relaxed);
         }
         save_history(&inner, app)
+    }
+
+    fn retry(&self, app: &AppHandle, gid: &str) -> Result<(), String> {
+        let record = {
+            let mut inner = self.inner.lock().map_err(|e| e.to_string())?;
+            load_history(&mut inner, app)?;
+            let index = inner
+                .records
+                .iter()
+                .position(|record| record.gid == gid)
+                .ok_or("Download was not found.")?;
+            if inner.records[index].status != "error" {
+                return Err("Only failed downloads can be retried.".into());
+            }
+            let model_path = inner.records[index].model_path.clone();
+            if Path::new(&model_path).exists() {
+                return Err(format!("Model already exists: {model_path}"));
+            }
+            if is_being_written(&inner, &model_path) {
+                return Err(format!("Another download is already writing {model_path}."));
+            }
+            let record = &mut inner.records[index];
+            record.status = "waiting".into();
+            record.error_message = None;
+            let record = record.clone();
+            save_history(&inner, app)?;
+            record
+        };
+        self.start(app.clone(), record);
+        Ok(())
     }
 
     fn cancel(&self, app: &AppHandle, gid: &str) -> Result<(), String> {
@@ -665,11 +723,162 @@ pub async fn clear_history(
         .await
         .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+pub async fn retry(
+    app_handle: AppHandle,
+    manager: State<'_, DownloadManager>,
+    gid: String,
+) -> Result<(), String> {
+    let manager = (*manager).clone();
+    tauri::async_runtime::spawn_blocking(move || manager.retry(&app_handle, &gid))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn validated_url_download(url: &str, file_name: &str) -> Result<(reqwest::Url, String), String> {
+    let url = reqwest::Url::parse(url.trim()).map_err(|_| "Enter a valid download link.")?;
+    if url.scheme() != "https" {
+        return Err("Only https links can be downloaded.".into());
+    }
+    let file_name = safe_filename(file_name.trim());
+    if !is_model_file(Path::new(&file_name)) {
+        return Err("The file name needs a model extension such as .safetensors.".into());
+    }
+    Ok((url, file_name))
+}
+
+#[tauri::command]
+pub async fn download_url(
+    app_handle: AppHandle,
+    manager: State<'_, DownloadManager>,
+    index: State<'_, ModelIndex>,
+    url: String,
+    category: String,
+    file_name: String,
+    working_dir: String,
+    args: Vec<String>,
+) -> Result<DownloadRecord, String> {
+    let manager = (*manager).clone();
+    let index = index.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (url, file_name) = validated_url_download(&url, &file_name)?;
+        index.ensure_loaded(&app_handle, &working_dir, &args)?;
+        let root = index.category_root(&category)?;
+        fs::create_dir_all(&root.path).map_err(|e| e.to_string())?;
+        let model_path = Path::new(&root.path).join(&file_name);
+        if model_path.exists() {
+            return Err(format!("Model already exists: {}", model_path.display()));
+        }
+        let host = url.host_str().unwrap_or_default().to_string();
+        manager.add(
+            &app_handle,
+            NewDownload {
+                version_id: 0,
+                name: file_name.clone(),
+                file_name,
+                model_type: root.category,
+                base_model: host,
+                model_path,
+                preview_url: None,
+                url: url.to_string(),
+                source_url: url.to_string(),
+                expected_sha256: None,
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 #[cfg(test)]
 mod tests {
-    use super::{cleanup_files, content_range_total};
+    use super::{cleanup_files, content_range_total, open_partial, request_from, validated_url_download};
+    use sha2::{Digest, Sha256};
     use std::fs;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn resumes_from_partial_file_with_range_request() {
+        let full: Vec<u8> = (0..300_000_u32).map(|i| (i % 251) as u8).collect();
+        let half = full.len() / 2;
+        let partial =
+            std::env::temp_dir().join(format!("koharu-resume-{}.part", std::process::id()));
+        fs::write(&partial, &full[..half]).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model", listener.local_addr().unwrap());
+        let rest = full[half..].to_vec();
+        let total = full.len();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            let read = stream.read(&mut request).unwrap();
+            let head = String::from_utf8_lossy(&request[..read]).to_lowercase();
+            assert!(head.contains(&format!("range: bytes={half}-")));
+            let header = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {half}-{}/{total}\r\nConnection: close\r\n\r\n",
+                rest.len(),
+                total - 1
+            );
+            stream.write_all(header.as_bytes()).unwrap();
+            stream.write_all(&rest).unwrap();
+        });
+
+        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+        let mut response = request_from(&client, &url, half as u64).unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let mut file = open_partial(&partial, half as u64, &mut hasher, &mut buffer).unwrap();
+        loop {
+            let read = response.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..read]).unwrap();
+            hasher.update(&buffer[..read]);
+        }
+        drop(file);
+        server.join().unwrap();
+
+        assert_eq!(fs::read(&partial).unwrap(), full);
+        assert_eq!(hasher.finalize().as_slice(), Sha256::digest(&full).as_slice());
+        fs::remove_file(partial).unwrap();
+    }
+
+    #[test]
+    fn fresh_download_truncates_a_stale_partial_file() {
+        let partial =
+            std::env::temp_dir().join(format!("koharu-stale-{}.part", std::process::id()));
+        fs::write(&partial, b"stale bytes").unwrap();
+        let mut hasher = Sha256::new();
+        drop(open_partial(&partial, 0, &mut hasher, &mut [0_u8; 16]).unwrap());
+        assert!(fs::read(&partial).unwrap().is_empty());
+        fs::remove_file(partial).unwrap();
+    }
+
+    #[test]
+    fn accepts_https_model_links() {
+        let (url, file_name) = validated_url_download(
+            " https://huggingface.co/org/repo/resolve/main/model.safetensors ",
+            "model.safetensors",
+        )
+        .unwrap();
+        assert_eq!(url.host_str(), Some("huggingface.co"));
+        assert_eq!(file_name, "model.safetensors");
+    }
+
+    #[test]
+    fn rejects_links_that_are_not_https() {
+        assert!(validated_url_download("http://host/model.pt", "model.pt").is_err());
+        assert!(validated_url_download("not a link", "model.pt").is_err());
+    }
+
+    #[test]
+    fn rejects_file_names_without_a_model_extension() {
+        assert!(validated_url_download("https://host/file", "setup.exe").is_err());
+        assert!(validated_url_download("https://host/file", "model.safetensors.part").is_err());
+    }
 
     #[test]
     fn parses_range_total() {

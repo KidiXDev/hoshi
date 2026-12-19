@@ -8,8 +8,14 @@ import {
 } from '../services/modelManager';
 import { useSyncModelMutation } from './useModelManagerQueries';
 
-export type ModelSyncStage =
-  'idle' | 'hashing' | 'lookup' | 'done' | 'notFound' | 'cancelled' | 'error';
+type ModelSyncStage =
+  | 'idle'
+  | 'hashing'
+  | 'lookup'
+  | 'done'
+  | 'notFound'
+  | 'cancelled'
+  | 'error';
 
 export interface ModelSyncState {
   open: boolean;

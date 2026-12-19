@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { Folder, History, Images, Loader2, Workflow } from '@lucide/vue';
-import { computed } from 'vue';
+import type { SplitterPanel } from 'reka-ui';
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
 import { useComfyUiWorkspace } from '@/composables/useComfyUiWorkspace';
+import { useScrollMemory } from '@/composables/useScrollMemory';
 import ModelSection from '@/components/template/ModelSection.vue';
 import AdvancedSettingsSection from '@/components/template/AdvancedSettingsSection.vue';
 import PromptSection from '@/components/template/PromptSection.vue';
 import ImageInputSection from '@/components/template/ImageInputSection.vue';
+import CharacterHelperSection from '@/components/template/CharacterHelperSection.vue';
 import WDTaggerSection from '@/components/template/WDTaggerSection.vue';
 import SamplerSection from '@/components/template/SamplerSection.vue';
 import LoraChainSection from '@/components/template/LoraChainSection.vue';
@@ -40,6 +43,25 @@ const launcherStore = useLauncherStore();
 const historyStore = useHistoryStore();
 const router = useRouter();
 const { pending, openSnapshot, finishSnapshot } = useComfyUiWorkspace();
+const historyPanel =
+  useTemplateRef<
+    Pick<InstanceType<typeof SplitterPanel>, 'collapse' | 'expand'>
+  >('historyPanel');
+useScrollMemory('workflow', useTemplateRef('paramsScroll'));
+const isHistoryHandleDragging = shallowRef(false);
+const showHistoryHandle = computed(
+  () => historyStore.isPanelOpen || isHistoryHandleDragging.value
+);
+
+watch([historyPanel, () => historyStore.isPanelOpen], async () => {
+  await nextTick();
+  if (historyStore.isPanelOpen) historyPanel.value?.expand();
+  else historyPanel.value?.collapse();
+});
+
+function syncHistoryPanelSize(size: number, previousSize: number | undefined) {
+  if (previousSize !== undefined) historyStore.isPanelOpen = size > 0;
+}
 
 const profileModel = computed({
   get: () => workflowStore.profile,
@@ -118,6 +140,8 @@ async function viewWorkflow() {
         <button
           type="button"
           title="Toggle Generation History Panel"
+          :aria-expanded="historyStore.isPanelOpen"
+          aria-controls="workflow-history-panel"
           class="border-border inline-flex h-6.5 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors"
           :class="
             historyStore.isPanelOpen
@@ -183,20 +207,22 @@ async function viewWorkflow() {
 
     <ResizablePanelGroup
       id="workflow-generator-group"
-      :key="historyStore.isPanelOpen ? 'with-history' : 'without-history'"
       auto-save-id="workflow-generator-layout"
       direction="horizontal"
-      class="min-h-0 w-full flex-1 gap-2 overflow-hidden p-3"
+      class="workflow-panels min-h-0 w-full flex-1 overflow-hidden p-3"
     >
       <ResizablePanel
         id="workflow-params-panel"
         :order="1"
-        :default-size="historyStore.isPanelOpen ? 40 : 50"
+        :default-size="40"
         :min-size="25"
         :max-size="65"
         class="h-full min-h-0 min-w-0"
       >
-        <div class="flex h-full flex-col gap-3 overflow-y-auto pr-2">
+        <div
+          ref="paramsScroll"
+          class="flex h-full flex-col gap-3 overflow-y-auto pr-2"
+        >
           <!-- Section Header -->
           <div class="flex items-center justify-between pt-0.5 pb-1">
             <h2 class="text-primary text-xs font-bold tracking-wider uppercase">
@@ -226,7 +252,12 @@ async function viewWorkflow() {
             class="border-border bg-card hover:border-primary/40 flex flex-col gap-3 rounded-xl border p-3.5 shadow-2xs transition-colors"
           >
             <PromptSection />
-            <template v-if="workflowStore.profile === 'moss'">
+            <template
+              v-if="
+                workflowStore.profile === 'moss' &&
+                workflowStore.imageInput.mode !== 'edit'
+              "
+            >
               <div class="border-border border-t pt-2">
                 <MossLayoutSection />
               </div>
@@ -237,6 +268,13 @@ async function viewWorkflow() {
             <div class="border-border border-t pt-2">
               <ImageInputSection />
             </div>
+          </section>
+
+          <!-- Character Helper -->
+          <section
+            class="border-border bg-card hover:border-primary/40 rounded-xl border p-1 shadow-2xs transition-colors"
+          >
+            <CharacterHelperSection />
           </section>
 
           <!-- 3. WD Tagger -->
@@ -279,14 +317,14 @@ async function viewWorkflow() {
       <!-- Middle Resizable Divider Handle -->
       <ResizableHandle
         with-handle
-        class="hover:bg-primary/50 transition-colors"
+        class="hover:bg-primary/50 mx-2 transition-colors"
       />
 
       <!-- Middle Column: Preview Viewport Panel -->
       <ResizablePanel
         id="workflow-preview-panel"
         :order="2"
-        :default-size="historyStore.isPanelOpen ? 47 : 50"
+        :default-size="47"
         :min-size="25"
         :max-size="75"
         class="h-full min-h-0 min-w-0"
@@ -300,19 +338,25 @@ async function viewWorkflow() {
 
       <!-- History Resizable Divider Handle -->
       <ResizableHandle
-        v-if="historyStore.isPanelOpen"
         with-handle
-        class="hover:bg-primary/50 transition-colors"
+        :disabled="!showHistoryHandle"
+        :inert="!showHistoryHandle"
+        class="history-handle hover:bg-primary/50 mx-2 shrink-0"
+        :class="{ 'invisible mx-0 w-0': !showHistoryHandle }"
+        @dragging="isHistoryHandleDragging = $event"
       />
 
       <ResizablePanel
-        v-if="historyStore.isPanelOpen"
+        ref="historyPanel"
         id="workflow-history-panel"
         :order="3"
         :default-size="13"
         :min-size="8"
         :max-size="25"
+        collapsible
+        :inert="!historyStore.isPanelOpen"
         class="h-full min-h-0 min-w-0"
+        @resize="syncHistoryPanelSize"
       >
         <section
           class="border-border bg-card flex h-full min-h-0 w-full flex-col rounded-xl border p-3 shadow-2xs"
@@ -332,3 +376,18 @@ async function viewWorkflow() {
     <span class="ml-2 text-xs">Loading workspace…</span>
   </div>
 </template>
+
+<style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .workflow-panels:not(:has(> [data-resize-handle-state='drag']))
+    > :deep([data-panel]) {
+    transition: flex-grow 220ms ease-in-out;
+  }
+
+  .history-handle {
+    transition:
+      width 220ms ease-in-out,
+      margin-inline 220ms ease-in-out;
+  }
+}
+</style>

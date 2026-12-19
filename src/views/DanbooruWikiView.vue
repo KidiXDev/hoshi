@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   AlertCircle,
@@ -48,19 +48,13 @@ import {
 } from '@/services/danbooruWiki';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { isTauri } from '@tauri-apps/api/core';
+import { useScrollMemory } from '@/composables/useScrollMemory';
 import { useWikiPins } from '@/composables/useWikiPins';
 
 defineOptions({ name: 'DanbooruWikiView' });
 
 const route = useRoute();
 const router = useRouter();
-const viewport = ref<HTMLElement>();
-const scrollTop = ref(0);
-onActivated(async () => {
-  await nextTick();
-  if (viewport.value) viewport.value.scrollTop = scrollTop.value;
-});
-
 const title = ref(String(route.params.title || 'tag_groups'));
 watch(
   () => route.fullPath,
@@ -79,6 +73,12 @@ const error = ref('');
 const imageError = ref('');
 const search = ref('');
 const retry = ref(0);
+
+useScrollMemory(
+  () => `danbooru-wiki:${title.value}`,
+  useTemplateRef('viewport'),
+  () => !loading.value
+);
 
 const groups = computed(() => parseWikiGroups(page.value?.body || ''));
 const displayTitle = computed(() =>
@@ -308,7 +308,6 @@ async function openOfficial() {
     <!-- Main Viewport -->
     <main
       ref="viewport"
-      @scroll="scrollTop = viewport?.scrollTop ?? 0"
       class="h-full min-h-0 flex-1 overflow-hidden"
       :class="{ 'overflow-y-auto': !isIndex }"
     >

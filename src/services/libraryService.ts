@@ -47,13 +47,13 @@ export function isBooruMediaUrl(url: string): boolean {
   );
 }
 
+const WEBVIEW_ONLY_SCHEMES = ['booru-image', 'koharu-library', 'koharu-image'];
+
 /** Custom-scheme URLs only the webview can fetch (Rust's reqwest cannot). */
-function isWebviewOnlyUrl(url: string): boolean {
-  const parsedUrl = new URL(url);
-  return (
-    isBooruMediaUrl(url) ||
-    parsedUrl.hostname === 'koharu-library.localhost' ||
-    parsedUrl.protocol === 'koharu-library:'
+export function isWebviewOnlyUrl(url: string): boolean {
+  const { hostname, protocol } = new URL(url);
+  return WEBVIEW_ONLY_SCHEMES.some(
+    (scheme) => hostname === `${scheme}.localhost` || protocol === `${scheme}:`
   );
 }
 

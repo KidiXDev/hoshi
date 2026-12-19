@@ -1,6 +1,6 @@
 import { promptContainsTerm } from './promptTools';
 
-export type TriggerWordSource = 'civitai' | 'suggested';
+type TriggerWordSource = 'civitai' | 'suggested';
 
 export interface TriggerWord {
   word: string;

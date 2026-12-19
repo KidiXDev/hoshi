@@ -1,5 +1,4 @@
-export type ImageBatchStatus =
-  'ready' | 'uploading' | 'queued' | 'done' | 'error';
+type ImageBatchStatus = 'ready' | 'uploading' | 'queued' | 'done' | 'error';
 
 export interface ImageBatchItem {
   id: string;
@@ -19,4 +18,7 @@ export interface ImageBatchItem {
 }
 
 export type ImageComparisonMode =
-  'split' | 'side-by-side' | 'result' | 'original';
+  | 'split'
+  | 'side-by-side'
+  | 'result'
+  | 'original';

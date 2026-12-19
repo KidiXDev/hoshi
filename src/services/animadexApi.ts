@@ -47,129 +47,89 @@ async function requestAnimadex<T>(endpointUrl: string): Promise<T> {
   return await http.get<T>(fullUrl);
 }
 
-export async function searchCharacters(
-  params: CharacterFilterParams
-): Promise<CharacterSearchResponse> {
-  const query = new URLSearchParams();
+interface SearchParams {
+  q?: string;
+  page?: number;
+  sort?: string;
+  seed?: number | string;
+}
 
-  if (params.q?.trim()) {
-    query.set('q', params.q.trim());
-  }
-  if (params.page && params.page > 0) {
-    query.set('page', params.page.toString());
-  }
+function buildSearchQuery<P extends SearchParams>(
+  params: P,
+  multiKeys: Array<keyof P & string> = []
+) {
+  const query = new URLSearchParams();
+  if (params.q?.trim()) query.set('q', params.q.trim());
+  if (params.page && params.page > 0) query.set('page', params.page.toString());
   query.set('sort', params.sort || 'count');
   if (params.sort === 'random' && params.seed !== undefined) {
     query.set('seed', params.seed.toString());
   }
-  if (params.loras) {
-    query.set('loras', '1');
+  for (const key of multiKeys) {
+    const values = params[key];
+    if (!Array.isArray(values)) continue;
+    for (const value of values) {
+      if (value) query.append(key, String(value));
+    }
   }
+  return query;
+}
 
-  const multiKeys: (keyof CharacterFilterParams)[] = [
+function resolveMedia<T extends { thumb_url: string; img_url?: string }>(
+  item: T
+): T {
+  return {
+    ...item,
+    thumb_url: resolveAnimadexMediaUrl(item.thumb_url),
+    ...(item.img_url !== undefined && {
+      img_url: resolveAnimadexMediaUrl(item.img_url)
+    })
+  };
+}
+
+async function searchAnimadex<
+  T extends { results: Array<{ thumb_url: string; img_url?: string }> }
+>(kind: 'characters' | 'artists' | 'copyrights', query: URLSearchParams) {
+  const res = await requestAnimadex<T>(
+    `/api/${kind}/search?${query.toString()}`
+  );
+  return {
+    ...res,
+    results: (res.results || []).map((item) => resolveMedia(item))
+  };
+}
+
+export function searchCharacters(
+  params: CharacterFilterParams
+): Promise<CharacterSearchResponse> {
+  const query = buildSearchQuery(params, [
     'character',
     'copyright',
     'hair_color',
     'hair_length',
     'eye_color',
     'gender'
-  ];
-
-  for (const key of multiKeys) {
-    const values = params[key];
-    if (Array.isArray(values)) {
-      for (const val of values) {
-        if (val) query.append(key, val);
-      }
-    }
-  }
-
-  const res = await requestAnimadex<CharacterSearchResponse>(
-    `/api/characters/search?${query.toString()}`
-  );
-
-  return {
-    ...res,
-    results: (res.results || []).map((item) => ({
-      ...item,
-      thumb_url: resolveAnimadexMediaUrl(item.thumb_url),
-      img_url: resolveAnimadexMediaUrl(item.img_url)
-    }))
-  };
+  ]);
+  if (params.loras) query.set('loras', '1');
+  return searchAnimadex<CharacterSearchResponse>('characters', query);
 }
 
-export async function searchArtists(
+export function searchArtists(
   params: ArtistFilterParams
 ): Promise<ArtistSearchResponse> {
-  const query = new URLSearchParams();
-
-  if (params.q?.trim()) {
-    query.set('q', params.q.trim());
-  }
-  if (params.page && params.page > 0) {
-    query.set('page', params.page.toString());
-  }
-  query.set('sort', params.sort || 'count');
-  if (params.sort === 'random' && params.seed !== undefined) {
-    query.set('seed', params.seed.toString());
-  }
-
-  const multiKeys: (keyof ArtistFilterParams)[] = [
-    'artist',
-    'score',
-    'category'
-  ];
-
-  for (const key of multiKeys) {
-    const values = params[key];
-    if (Array.isArray(values)) {
-      for (const val of values) {
-        if (val) query.append(key, val);
-      }
-    }
-  }
-
-  const res = await requestAnimadex<ArtistSearchResponse>(
-    `/api/artists/search?${query.toString()}`
+  return searchAnimadex<ArtistSearchResponse>(
+    'artists',
+    buildSearchQuery(params, ['artist', 'score', 'category'])
   );
-
-  return {
-    ...res,
-    results: (res.results || []).map((item) => ({
-      ...item,
-      thumb_url: resolveAnimadexMediaUrl(item.thumb_url),
-      img_url: resolveAnimadexMediaUrl(item.img_url)
-    }))
-  };
 }
 
-export async function searchCopyrights(
+export function searchCopyrights(
   params: CopyrightFilterParams
 ): Promise<CopyrightSearchResponse> {
-  const query = new URLSearchParams();
-
-  if (params.q?.trim()) {
-    query.set('q', params.q.trim());
-  }
-  if (params.page && params.page > 0) {
-    query.set('page', params.page.toString());
-  }
-  query.set('sort', params.sort || 'count');
-  if (params.sort === 'random' && params.seed !== undefined) {
-    query.set('seed', params.seed.toString());
-  }
-
-  const res = await requestAnimadex<CopyrightSearchResponse>(
-    `/api/copyrights/search?${query.toString()}`
+  return searchAnimadex<CopyrightSearchResponse>(
+    'copyrights',
+    buildSearchQuery(params)
   );
-
-  return {
-    ...res,
-    results: (res.results || []).map((item) => ({
-      ...item,
-      thumb_url: resolveAnimadexMediaUrl(item.thumb_url)
-    }))
-  };
 }
 
 export async function getCharacterFacets(): Promise<CharacterFacetsResponse> {

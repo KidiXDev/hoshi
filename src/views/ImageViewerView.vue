@@ -7,12 +7,12 @@ import {
   onDeactivated,
   onMounted,
   onUnmounted,
-  nextTick,
   ref,
   shallowRef,
   watch
 } from 'vue';
-import { useVirtualizer } from '@tanstack/vue-virtual';
+import { refDebounced } from '@vueuse/core';
+import { useVirtualCardGrid } from '@/composables/useVirtualCardGrid';
 import { invoke } from '@tauri-apps/api/core';
 import { formatFileSize } from '@/utils/formatters';
 import {
@@ -63,6 +63,7 @@ import {
   refreshOutputImages,
   type OutputImage
 } from '../services/imageGallery';
+import { useComfyStore } from '../stores/comfyStore';
 import { useGalleryCacheStore } from '../stores/galleryCacheStore';
 import { useLauncherStore } from '../stores/launcherStore';
 import { pickCompareTarget } from '@/utils/imageCompare';
@@ -150,30 +151,22 @@ function onCompareKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && compareSource.value) cancelCompare();
 }
 
-// Grid layout parameters
 const GRID_GAP = 12;
-// 3:4 Portrait aspect ratio
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 52;
-const OVERSCAN_ROWS = 6;
+const SEARCH_DEBOUNCE_MS = 200;
 const launcherStore = useLauncherStore();
 const galleryCache = useGalleryCacheStore();
+const comfyStore = useComfyStore();
 
 const images = shallowRef<OutputImage[]>([]);
 const query = ref('');
+const debouncedQuery = refDebounced(query, SEARCH_DEBOUNCE_MS);
 const sortBy = ref<
   'date-desc' | 'date-asc' | 'name-asc' | 'name-desc' | 'size-desc' | 'size-asc'
 >('date-desc');
 const selectedSubfolder = ref<string>('all');
 
-const scrollViewport = ref<HTMLElement | null>(null);
-const gridWidth = ref(1200);
-const isViewActive = ref(true);
 const isLoading = ref(false);
 const errorMessage = ref('');
-
-let resizeObserver: ResizeObserver | undefined;
-let savedScrollTop = 0;
 
 const availableSubfolders = computed<string[]>(() => {
   const folders = new Set<string>();
@@ -188,7 +181,7 @@ const availableSubfolders = computed<string[]>(() => {
 });
 
 const filteredImages = computed<OutputImage[]>(() => {
-  const search = query.value.trim().toLowerCase();
+  const search = debouncedQuery.value.trim().toLowerCase();
   const folder = selectedSubfolder.value;
 
   let result = images.value;
@@ -235,39 +228,23 @@ const filteredImages = computed<OutputImage[]>(() => {
   return sortedList;
 });
 
-const columns = computed(() => {
-  if (gridWidth.value < 540) return 2;
-  if (gridWidth.value < 840) return 3;
-  if (gridWidth.value < 1140) return 4;
-  if (gridWidth.value < 1500) return 5;
-  if (gridWidth.value < 1860) return 6;
-  return 7;
+const {
+  isViewActive,
+  columns,
+  virtualRows,
+  totalVirtualHeight,
+  rememberScroll,
+  scrollToTop,
+  activate: activateGrid
+} = useVirtualCardGrid({
+  itemCount: () => filteredImages.value.length,
+  minColumns: 2,
+  columnBreakpoints: [540, 840, 1140, 1500, 1860],
+  gap: GRID_GAP,
+  footerHeight: 52,
+  widthInset: 32,
+  overscan: 6
 });
-const cardWidth = computed(() => {
-  const totalGapWidth = GRID_GAP * (columns.value - 1);
-  return Math.max(80, (gridWidth.value - totalGapWidth) / columns.value);
-});
-const cardImageHeight = computed(() => cardWidth.value * CARD_ASPECT_RATIO);
-const rowHeight = computed(
-  () => cardImageHeight.value + CARD_FOOTER_HEIGHT + GRID_GAP
-);
-const totalRows = computed(() =>
-  Math.ceil(filteredImages.value.length / columns.value)
-);
-
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: totalRows.value,
-    enabled: isViewActive.value,
-    getScrollElement: () => scrollViewport.value,
-    initialOffset: () => savedScrollTop,
-    estimateSize: () => rowHeight.value,
-    overscan: OVERSCAN_ROWS
-  }))
-);
-
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
 
 function imageUrl(image: OutputImage, thumbnail = true) {
   return localImageUrl(image.localId, thumbnail);
@@ -292,7 +269,7 @@ async function loadImages() {
     );
     if (workingDir !== launcherStore.config.workingDir) return;
     images.value = result;
-    scrollViewport.value?.scrollTo({ top: 0 });
+    scrollToTop();
   } catch (error) {
     if (workingDir === launcherStore.config.workingDir)
       errorMessage.value = String(error);
@@ -310,37 +287,30 @@ async function openLocalPath(path?: string) {
   }
 }
 
-watch([query, selectedSubfolder, sortBy], () => {
-  savedScrollTop = 0;
-  scrollViewport.value?.scrollTo({ top: 0 });
-});
-
-function rememberScroll(event: Event) {
-  savedScrollTop = (event.target as HTMLElement).scrollTop;
-}
+watch([debouncedQuery, selectedSubfolder, sortBy], scrollToTop);
 
 async function activateView() {
-  isViewActive.value = true;
-  if (scrollViewport.value) resizeObserver?.observe(scrollViewport.value);
   window.addEventListener('dragend', resetDragState);
   window.addEventListener('keydown', onCompareKeydown);
-
-  await nextTick();
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
-  rowVirtualizer.value.measure();
-  rowVirtualizer.value.scrollToOffset(savedScrollTop);
-  scrollViewport.value?.dispatchEvent(new Event('scroll'));
+  await activateGrid();
 }
 
 function deactivateView() {
-  isViewActive.value = false;
-  resizeObserver?.disconnect();
   window.removeEventListener('dragend', resetDragState);
   window.removeEventListener('keydown', onCompareKeydown);
   resetDragState();
   compareSource.value = undefined;
+}
+
+async function refreshImages() {
+  if (galleryCache.isRebuilding || !launcherStore.hasComfyDirectory) return;
+  const workingDir = launcherStore.config.workingDir;
+  await refreshOutputImages(workingDir, launcherStore.launchArgs)
+    .then((latestImages) => {
+      if (workingDir === launcherStore.config.workingDir)
+        images.value = latestImages;
+    })
+    .catch(() => {});
 }
 
 async function restoreImages() {
@@ -350,16 +320,18 @@ async function restoreImages() {
     const cached = await listOutputImages(workingDir, launcherStore.launchArgs);
     if (workingDir !== launcherStore.config.workingDir) return;
     images.value = cached;
-    void refreshOutputImages(workingDir, launcherStore.launchArgs)
-      .then((latestImages) => {
-        if (workingDir === launcherStore.config.workingDir)
-          images.value = latestImages;
-      })
-      .catch(() => {});
+    void refreshImages();
   } catch {
     if (workingDir === launcherStore.config.workingDir) await loadImages();
   }
 }
+
+watch(
+  () => comfyStore.isGenerating,
+  (generating) => {
+    if (!generating && isViewActive.value) void refreshImages();
+  }
+);
 
 watch(
   () => [launcherStore.config.workingDir, launcherStore.config.args],
@@ -393,19 +365,15 @@ watch(
 );
 
 onMounted(async () => {
-  resizeObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.contentRect.width > 0) {
-        // 16px padding left + right (p-4 = 32px)
-        gridWidth.value = entry.contentRect.width - 32;
-      }
-    }
-  });
-  activateView();
+  void activateView();
   await restoreImages();
 });
 
-onActivated(activateView);
+onActivated(() => {
+  if (isViewActive.value) return;
+  void activateView();
+  void refreshImages();
+});
 onDeactivated(deactivateView);
 
 onUnmounted(() => {
@@ -595,7 +563,7 @@ onUnmounted(() => {
     </div>
 
     <div
-      ref="scrollViewport"
+      ref="gridViewport"
       class="min-h-0 flex-1 overflow-y-auto p-4"
       @scroll.passive="rememberScroll"
     >

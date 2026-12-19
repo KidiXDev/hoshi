@@ -1,10 +1,20 @@
 use crate::network_cache;
 use reqwest::blocking::Client;
 use serde_json::Value;
+use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::AppHandle;
 
 const DANBOORU_WIKI_TTL_SECONDS: u64 = 7 * 24 * 3600;
+
+pub(crate) fn client() -> Result<&'static Client, String> {
+    static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+    crate::http_client::shared(&CLIENT, || {
+        Client::builder()
+            .user_agent("Koharu/1.0 (Danbooru Tag Wiki)")
+            .timeout(Duration::from_secs(30))
+    })
+}
 
 #[tauri::command]
 pub async fn danbooru_wiki_request(
@@ -33,11 +43,7 @@ pub async fn danbooru_wiki_request(
     }
 
     let fetched = tauri::async_runtime::spawn_blocking(move || {
-        let client = Client::builder()
-            .user_agent("Koharu/1.0 (Danbooru Tag Wiki)")
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|error| error.to_string())?;
+        let client = client()?;
         let request = if let Some(title) = title {
             if title.trim().is_empty() || title.len() > 500 {
                 return Err("Invalid wiki title".into());

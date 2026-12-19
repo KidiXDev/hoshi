@@ -1,14 +1,11 @@
 export const queryKeys = {
   civitai: {
     all: ['civitai'] as const,
-    models: (options: Record<string, unknown>) =>
-      ['civitai', 'models', options] as const,
     modelDetail: (id: number | string) =>
       ['civitai', 'model', Number(id)] as const,
     imageMeta: (id: number) => ['civitai', 'imageMeta', id] as const,
     modelImages: (versionId: number, nsfw: boolean) =>
-      ['civitai', 'modelImages', versionId, nsfw] as const,
-    baseModels: () => ['civitai', 'baseModels'] as const
+      ['civitai', 'modelImages', versionId, nsfw] as const
   },
   models: {
     all: ['models'] as const,

@@ -1,7 +1,36 @@
+<script lang="ts">
+import { reactive } from 'vue';
+import type { ModelPreviewCategory } from '../../services/comfyApi';
+
+interface SelectorViewState {
+  searchQuery: string;
+  folder: string;
+  modelType: string;
+  viewMode: 'grid' | 'list';
+  scrollTop: number;
+}
+
+const viewStates = new Map<ModelPreviewCategory, SelectorViewState>();
+
+function viewStateFor(category: ModelPreviewCategory): SelectorViewState {
+  let state = viewStates.get(category);
+  if (!state) {
+    state = reactive<SelectorViewState>({
+      searchQuery: '',
+      folder: 'All',
+      modelType: 'All',
+      viewMode: 'grid',
+      scrollTop: 0
+    });
+    viewStates.set(category, state);
+  }
+  return state;
+}
+</script>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useElementSize } from '@vueuse/core';
-import { useVirtualizer } from '@tanstack/vue-virtual';
 import {
   Check,
   Folder,
@@ -34,16 +63,15 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { ComfyApi } from '../../services/comfyApi';
+import { useLocalModelsIndexQuery } from '../../composables/useModelManagerQueries';
+import { useVirtualGrid } from '../../composables/useVirtualGrid';
 import { useComfyStore } from '../../stores/comfyStore';
-import { useLauncherStore } from '../../stores/launcherStore';
 
 const props = withDefaults(
   defineProps<{
     open: boolean;
     title?: string;
-    category:
-      'checkpoints' | 'unet' | 'diffusion_models' | 'loras' | 'vae' | 'clip';
+    category: ModelPreviewCategory;
     models: string[];
     selectedModel?: string;
   }>(),
@@ -59,52 +87,39 @@ const emit = defineEmits<{
 }>();
 
 const comfyStore = useComfyStore();
-const launcherStore = useLauncherStore();
 
-const searchQuery = ref('');
-const activeFolderTab = ref('All');
-const activeModelType = ref('All');
-const modelTypeByName = ref(new Map<string, string>());
-const viewMode = ref<'grid' | 'list'>('grid');
+const viewState = computed(() => viewStateFor(props.category));
+const indexQuery = useLocalModelsIndexQuery({ enabled: () => props.open });
 // Plain Set on purpose: a reactive one re-rendered the whole (unvirtualized)
 // grid on every img load/error, which stalled the dialog's open animation.
-const failedImageSet = new Set<string>();
+const failedPreviewUrls = new Set<string>();
 
-watch(
-  () => props.open,
-  (isOpen) => {
-    if (isOpen) {
-      searchQuery.value = '';
-      activeFolderTab.value = 'All';
-      activeModelType.value = 'All';
-      void loadModelMetadata();
-    }
-  }
-);
+const INDEX_CATEGORY: Record<string, string> = {
+  unet: 'diffusion_models',
+  clip: 'text_encoders'
+};
 
-async function loadModelMetadata() {
-  const categories =
-    props.category === 'unet'
-      ? ['unet', 'diffusion_models']
-      : props.category === 'clip'
-        ? ['clip', 'text_encoders']
-        : [props.category];
-  const rows = (
-    await Promise.all(
-      categories.map((category) =>
-        ComfyApi.fetchModelMetadata(launcherStore.config.serverUrl, category)
-      )
-    )
-  ).flat();
-  const metadata = new Map<string, string>();
-  for (const row of rows) {
-    if (row.base_model) metadata.set(row.name, row.base_model);
-  }
-  modelTypeByName.value = metadata;
+function modelKey(name: string): string {
+  return name.replaceAll('\\', '/').toLowerCase();
 }
 
-function handleImageError(modelName: string, event: Event) {
-  failedImageSet.add(modelName);
+const baseModelByKey = computed(() => {
+  const category = INDEX_CATEGORY[props.category] ?? props.category;
+  const baseModels = new Map<string, string>();
+  for (const model of indexQuery.data.value?.models ?? []) {
+    if (model.category === category && model.civitai?.baseModel) {
+      baseModels.set(modelKey(model.relativeName), model.civitai.baseModel);
+    }
+  }
+  return baseModels;
+});
+
+function baseModelOf(name: string): string | undefined {
+  return baseModelByKey.value.get(modelKey(name));
+}
+
+function handleImageError(url: string, event: Event) {
+  failedPreviewUrls.add(url);
   (event.target as HTMLImageElement).hidden = true;
 }
 
@@ -136,20 +151,17 @@ const folderTabs = computed(() => {
 
 const modelTypes = computed(() => [
   'All',
-  ...new Set(modelTypeByName.value.values())
+  ...new Set(
+    props.models.map(baseModelOf).filter((type): type is string => !!type)
+  )
 ]);
 
 const filteredModels = computed(() => {
-  const query = searchQuery.value.trim().toLowerCase();
+  const { searchQuery, folder, modelType } = viewState.value;
+  const query = searchQuery.trim().toLowerCase();
   return props.models.filter((m) => {
-    if (activeFolderTab.value !== 'All') {
-      const folder = getModelFolder(m);
-      if (folder !== activeFolderTab.value) return false;
-    }
-    if (
-      activeModelType.value !== 'All' &&
-      modelTypeByName.value.get(m) !== activeModelType.value
-    ) {
+    if (folder !== 'All' && getModelFolder(m) !== folder) return false;
+    if (modelType !== 'All' && baseModelOf(m) !== modelType) {
       return false;
     }
     if (query) {
@@ -159,38 +171,54 @@ const filteredModels = computed(() => {
   });
 });
 
-// Virtualized grid: same card geometry as CivitaiBrowserView (3:4 thumb + footer).
 const GRID_GAP = 14;
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 53;
 const scrollViewport = ref<HTMLElement | null>(null);
 const gridEl = ref<HTMLElement | null>(null);
 const { width: gridWidth } = useElementSize(gridEl);
-const columns = computed(() => {
-  if (gridWidth.value < 640) return 2;
-  if (gridWidth.value < 768) return 3;
-  if (gridWidth.value < 1024) return 4;
-  return 5;
+const { columns, virtualRows, totalVirtualHeight } = useVirtualGrid({
+  gridWidth,
+  scrollElement: () => scrollViewport.value,
+  itemCount: () => filteredModels.value.length,
+  minColumns: 2,
+  columnBreakpoints: [640, 768, 1024],
+  gap: GRID_GAP,
+  footerHeight: 53
 });
-const rowHeight = computed(() => {
-  const cardWidth =
-    (gridWidth.value - GRID_GAP * (columns.value - 1)) / columns.value;
-  return cardWidth * CARD_ASPECT_RATIO + CARD_FOOTER_HEIGHT + GRID_GAP;
-});
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: Math.ceil(filteredModels.value.length / columns.value),
-    getScrollElement: () => scrollViewport.value,
-    estimateSize: () => rowHeight.value,
-    overscan: 2
-  }))
+let pendingScrollRestore = false;
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    pendingScrollRestore = isOpen;
+    if (!isOpen) {
+      viewState.value.scrollTop = scrollViewport.value?.scrollTop ?? 0;
+    }
+  }
 );
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
-// estimateSize changes don't invalidate cached row sizes; remeasure on resize.
-watch(rowHeight, () => rowVirtualizer.value.measure());
-// Filter changes shrink the list; jump back to the top so rows stay in view.
-watch(filteredModels, () => scrollViewport.value?.scrollTo({ top: 0 }));
+
+// The virtual grid only reaches its full height once its width is measured.
+watch(
+  [scrollViewport, totalVirtualHeight],
+  ([viewport]) => {
+    if (!pendingScrollRestore || !viewport) return;
+    const target = viewState.value.scrollTop;
+    viewport.scrollTop = target;
+    pendingScrollRestore = Math.abs(viewport.scrollTop - target) > 1;
+  },
+  { flush: 'post' }
+);
+
+watch(
+  [
+    () => viewState.value.searchQuery,
+    () => viewState.value.folder,
+    () => viewState.value.modelType
+  ],
+  () => {
+    pendingScrollRestore = false;
+    scrollViewport.value?.scrollTo({ top: 0 });
+  }
+);
 
 function selectModel(model: string) {
   emit('select', model);
@@ -198,12 +226,7 @@ function selectModel(model: string) {
 }
 
 function getPreviewUrl(model: string, res = 300): string {
-  return ComfyApi.getModelPreviewUrl(
-    launcherStore.config.serverUrl,
-    props.category,
-    model,
-    res
-  );
+  return comfyStore.modelPreviewUrl(props.category, model, res);
 }
 </script>
 
@@ -253,13 +276,13 @@ function getPreviewUrl(model: string, res = 300): string {
 
           <!-- shadcn ToggleGroup for View Mode Layout -->
           <ToggleGroup
-            :model-value="viewMode"
+            :model-value="viewState.viewMode"
             type="single"
             variant="outline"
             class="border-border bg-muted/60 h-7 rounded-md border p-0.5"
             @update:model-value="
               (val) => {
-                if (val) viewMode = val as 'grid' | 'list';
+                if (val) viewState.viewMode = val as 'grid' | 'list';
               }
             "
           >
@@ -293,30 +316,34 @@ function getPreviewUrl(model: string, res = 300): string {
               class="text-muted-foreground absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2"
             />
             <Input
-              v-model="searchQuery"
+              v-model="viewState.searchQuery"
               placeholder="Search by model name or keyword..."
               class="bg-background/80 focus:ring-primary/30 h-8.5 w-full pr-8 pl-8.5 text-xs"
             />
             <Button
-              v-if="searchQuery"
+              v-if="viewState.searchQuery"
               type="button"
               variant="ghost"
               size="iconXs"
               class="text-muted-foreground hover:text-foreground absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer"
-              @click="searchQuery = ''"
+              @click="viewState.searchQuery = ''"
             >
               <X class="h-3.5 w-3.5" />
               <span class="sr-only">Clear search</span>
             </Button>
           </div>
 
-          <Select v-if="modelTypes.length > 1" v-model="activeModelType">
+          <Select v-if="modelTypes.length > 1" v-model="viewState.modelType">
             <SelectTrigger
               class="bg-background/80 h-8.5 w-40 shrink-0 font-mono text-xs font-medium"
               aria-label="Model type"
             >
               <SelectValue placeholder="Model type">
-                {{ activeModelType === 'All' ? 'All types' : activeModelType }}
+                {{
+                  viewState.modelType === 'All'
+                    ? 'All types'
+                    : viewState.modelType
+                }}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -342,14 +369,14 @@ function getPreviewUrl(model: string, res = 300): string {
           <Badge
             v-for="tab in folderTabs"
             :key="tab"
-            :variant="activeFolderTab === tab ? 'default' : 'outline'"
+            :variant="viewState.folder === tab ? 'default' : 'outline'"
             class="hover:bg-accent hover:text-foreground cursor-pointer font-mono text-xs font-semibold transition-colors"
             :class="
-              activeFolderTab === tab
+              viewState.folder === tab
                 ? 'shadow-xs'
                 : 'border-border bg-muted/60 text-muted-foreground'
             "
-            @click="activeFolderTab = tab"
+            @click="viewState.folder = tab"
           >
             {{ tab }}
           </Badge>
@@ -375,14 +402,14 @@ function getPreviewUrl(model: string, res = 300): string {
             >No models found</span
           >
           <p class="text-muted-foreground max-w-xs text-xs">
-            No files matched your search "{{ searchQuery }}". Try adjusting your
-            query or refresh discovery.
+            No files matched your search "{{ viewState.searchQuery }}". Try
+            adjusting your query or refresh discovery.
           </p>
         </div>
 
         <!-- 1. Grid View Mode (virtualized by row) -->
         <div
-          v-else-if="viewMode === 'grid'"
+          v-else-if="viewState.viewMode === 'grid'"
           ref="gridEl"
           class="relative w-full"
           :style="{ height: `${totalVirtualHeight}px` }"
@@ -429,12 +456,13 @@ function getPreviewUrl(model: string, res = 300): string {
                 </div>
 
                 <img
-                  v-if="!failedImageSet.has(model)"
+                  v-if="!failedPreviewUrls.has(getPreviewUrl(model, 300))"
+                  :key="getPreviewUrl(model, 300)"
                   :src="getPreviewUrl(model, 300)"
                   :alt="model"
                   decoding="async"
                   class="absolute inset-0 h-full w-full object-cover"
-                  @error="handleImageError(model, $event)"
+                  @error="handleImageError(getPreviewUrl(model, 300), $event)"
                 />
 
                 <div
@@ -510,13 +538,14 @@ function getPreviewUrl(model: string, res = 300): string {
                   <Sparkles class="h-4 w-4 opacity-50" />
                 </div>
                 <img
-                  v-if="!failedImageSet.has(model)"
+                  v-if="!failedPreviewUrls.has(getPreviewUrl(model, 200))"
+                  :key="getPreviewUrl(model, 200)"
                   :src="getPreviewUrl(model, 200)"
                   :alt="model"
                   loading="lazy"
                   decoding="async"
                   class="absolute inset-0 h-full w-full object-cover"
-                  @error="handleImageError(model, $event)"
+                  @error="handleImageError(getPreviewUrl(model, 200), $event)"
                 />
               </div>
 

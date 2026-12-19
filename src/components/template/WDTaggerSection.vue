@@ -1,19 +1,17 @@
 <script setup lang="ts">
 import { useImageDropZone } from '@/composables/useImageDropZone';
-import { imageExtension, isImageFile } from '@/utils/imageFiles';
+import { useInputImageUpload } from '@/composables/useInputImageUpload';
+import ImageUploadArea from './ImageUploadArea.vue';
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
 import {
   AlertCircle,
   Check,
   Copy,
-  ImagePlus,
   Loader2,
   Plus,
   Replace,
   Sparkles,
-  Tags,
-  Trash2,
-  Upload
+  Tags
 } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,7 +55,6 @@ const launcherStore = useLauncherStore();
 const workflowStore = useWorkflowStore();
 
 const isAvailable = ref(false);
-const isUploading = ref(false);
 const isTagging = ref(false);
 const imageName = ref('');
 const modelName = ref(TAGGER_MODELS[0]);
@@ -66,7 +63,8 @@ const characterThreshold = ref(0.75);
 const addRating = ref(false);
 const excludeTags = ref('');
 const output = ref('');
-const errorMessage = ref('');
+const { isUploading, errorMessage, showError, uploadImageFile } =
+  useInputImageUpload();
 const isCopied = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
@@ -123,33 +121,15 @@ function triggerFilePicker() {
 }
 
 async function uploadImage(file?: File) {
-  if (!file || !isImageFile(file)) {
-    errorMessage.value = 'Please drop an image file.';
-    return;
-  }
-  isUploading.value = true;
-  errorMessage.value = '';
   output.value = '';
-  try {
-    const uploaded = await ComfyApi.uploadImage(
-      launcherStore.config.serverUrl,
-      file,
-      `koharu-tagger-${crypto.randomUUID()}${imageExtension(file)}`
-    );
-    imageName.value = uploaded.name;
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    isUploading.value = false;
-  }
+  const name = await uploadImageFile(file, 'koharu-tagger');
+  if (name) imageName.value = name;
 }
 
 const isDragging = useImageDropZone(
   useTemplateRef<HTMLElement>('dropZone'),
   (files) => uploadImage(files[0]),
-  (error) => {
-    errorMessage.value = error instanceof Error ? error.message : String(error);
-  }
+  showError
 );
 
 function clearImage() {
@@ -257,96 +237,21 @@ async function copyTags() {
               "
             />
 
-            <!-- Image Preview State -->
-            <div
-              v-if="imageUrl"
-              class="border-border bg-muted/20 relative flex min-h-48 flex-col items-center justify-center overflow-hidden rounded-xl border p-2"
-              :class="
-                isDragging &&
-                'border-primary bg-primary/10 ring-primary/30 ring-2'
-              "
+            <ImageUploadArea
+              :has-image="Boolean(imageUrl)"
+              :uploading="isUploading"
+              :dragging="isDragging"
+              empty-label="Drop an image here or click to browse"
+              preview-class="min-h-48"
+              @browse="triggerFilePicker"
+              @clear="clearImage"
             >
               <img
                 :src="imageUrl"
                 alt="WD Tagger input preview"
                 class="max-h-52 w-full rounded-lg object-contain"
               />
-
-              <!-- Action Overlay Buttons -->
-              <div
-                class="bg-background/80 absolute top-3 right-3 flex items-center gap-1.5 rounded-lg border p-1 shadow-sm backdrop-blur-xs"
-              >
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  class="h-7 px-2 text-xs"
-                  title="Replace Image"
-                  @click="triggerFilePicker"
-                >
-                  <Upload class="mr-1 h-3.5 w-3.5" />
-                  Replace
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  class="hover:text-destructive hover:bg-destructive/10 h-7 px-2 text-xs"
-                  title="Remove Image"
-                  @click="clearImage"
-                >
-                  <Trash2 class="h-3.5 w-3.5" />
-                </Button>
-              </div>
-
-              <!-- Loading Overlay -->
-              <div
-                v-if="isUploading"
-                class="bg-background/80 absolute inset-0 flex flex-col items-center justify-center gap-2 backdrop-blur-xs"
-              >
-                <Loader2 class="text-primary h-6 w-6 animate-spin" />
-                <span class="text-xs font-medium">Uploading image...</span>
-              </div>
-            </div>
-
-            <!-- Empty Dropzone State -->
-            <div
-              v-else
-              class="border-border hover:border-primary/60 hover:bg-muted/30 bg-muted/10 relative flex h-96 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center transition-all"
-              :class="
-                isDragging &&
-                'border-primary bg-primary/10 ring-primary/30 ring-2'
-              "
-              @click="triggerFilePicker"
-            >
-              <div
-                v-if="isUploading"
-                class="flex flex-col items-center justify-center gap-2"
-              >
-                <Loader2 class="text-primary h-8 w-8 animate-spin" />
-                <span class="text-muted-foreground text-xs font-medium">
-                  Uploading image...
-                </span>
-              </div>
-              <div
-                v-else
-                class="flex flex-col items-center justify-center gap-2.5"
-              >
-                <div
-                  class="bg-muted text-muted-foreground flex h-10 w-10 items-center justify-center rounded-full"
-                >
-                  <ImagePlus class="h-5 w-5" />
-                </div>
-                <div class="flex flex-col gap-0.5">
-                  <span class="text-xs font-semibold">
-                    Drop an image here or click to browse
-                  </span>
-                  <span class="text-muted-foreground text-xs">
-                    Supports PNG, JPEG, and WebP
-                  </span>
-                </div>
-              </div>
-            </div>
+            </ImageUploadArea>
           </div>
 
           <!-- Model Selector -->

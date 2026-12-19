@@ -24,7 +24,6 @@ import {
   type CivitaiVersion
 } from '@/services/civitai';
 import { showModelInFolder } from '@/services/modelManager';
-import { useCivitaiStore } from '@/stores/civitaiStore';
 import { useDownloadStore } from '@/stores/downloadStore';
 import { useLauncherStore } from '@/stores/launcherStore';
 
@@ -40,7 +39,6 @@ const props = withDefaults(
 const emit = defineEmits<{ close: [] }>();
 
 const router = useRouter();
-const civitaiStore = useCivitaiStore();
 const downloadStore = useDownloadStore();
 const launcherStore = useLauncherStore();
 const {
@@ -190,7 +188,6 @@ async function cancelDownload() {
 }
 
 onMounted(async () => {
-  void civitaiStore.refreshLocalModels();
   apiKey.value = await loadCivitaiApiKey();
 });
 </script>
@@ -211,7 +208,7 @@ onMounted(async () => {
     :download-message="
       !launcherStore.hasComfyDirectory ? launcherStore.localSetupMessage : ''
     "
-    :error-message="errorMessage || civitaiStore.discoveryError"
+    :error-message="errorMessage"
     :back-label="backLabel"
     @update:selected-version-id="(value) => (selectedVersionId = value)"
     @update:selected-file-id="(value) => (selectedFileId = value)"

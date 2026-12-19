@@ -119,13 +119,15 @@ async def model_preview_handler(request):
         target_res = 300
 
     if target_res > 0:
-        serve_path = get_or_create_thumbnail(preview_path, target_res)
+        serve_path = await asyncio.to_thread(
+            get_or_create_thumbnail, preview_path, target_res
+        )
     else:
         serve_path = preview_path
 
     if serve_path and os.path.exists(serve_path):
         content_type = "image/webp" if serve_path.lower().endswith(".webp") else None
-        headers = {"Cache-Control": "public, max-age=604800, immutable", **CORS_HEADERS}
+        headers = {"Cache-Control": "no-cache", **CORS_HEADERS}
         if content_type:
             headers["Content-Type"] = content_type
         return web.FileResponse(serve_path, headers=headers)

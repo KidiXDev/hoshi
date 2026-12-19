@@ -6,17 +6,19 @@ import {
   ChevronDown,
   ChevronUp,
   Image as ImageIcon,
-  Layers,
   LayoutGrid,
   Loader2,
   RotateCcw,
-  Sparkles,
   Trash2,
-  User,
   X
 } from '@lucide/vue';
+import {
+  LIBRARY_CATEGORY_TABS,
+  type LibraryCategoryTab
+} from './libraryCategoryTabs';
 import EditableNumberBadge from '@/components/common/EditableNumberBadge.vue';
 import ModelGridSelectorDialog from '@/components/common/ModelGridSelectorDialog.vue';
+import OutputImagePickerDialog from '@/components/common/OutputImagePickerDialog.vue';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -52,13 +54,7 @@ import type {
 import { useWorkflowStore } from '@/stores/workflowStore';
 import { toRef } from 'vue';
 
-type CategoryTab = 'prompts' | 'loras' | 'characters';
-const categoryTabs: Array<{ id: CategoryTab; label: string; icon: unknown }> = [
-  { id: 'prompts', label: 'Prompts', icon: Sparkles },
-  { id: 'loras', label: 'LoRAs', icon: Layers },
-  { id: 'characters', label: 'Characters', icon: User }
-];
-const props = defineProps<{ category: CategoryTab }>();
+const props = defineProps<{ category: LibraryCategoryTab }>();
 const activeTab = toRef(props, 'category');
 const emit = defineEmits<{ delete: [entry: LibraryListEntry] }>();
 const libraryStore = useLibraryStore();
@@ -80,7 +76,9 @@ const editorLoras = ref<LoraData['loras']>([]);
 const editorCharSeries = ref('');
 const editorCharTrigger = ref('');
 const editorCharTags = ref('');
-const editorCharSource = ref<'local' | 'animadex' | 'manual'>('local');
+const CHARACTER_SOURCES = ['local', 'animadex', 'moss', 'manual'] as const;
+type CharacterSource = (typeof CHARACTER_SOURCES)[number];
+const editorCharSource = ref<CharacterSource>('local');
 const editorCharAnimadexSlug = ref('');
 const editorCharNotes = ref('');
 const editorSaveError = ref('');
@@ -188,9 +186,8 @@ async function openEditEditor(entry: LibraryListEntry) {
       editorCharTrigger.value = item.data.trigger;
       editorCharTags.value = item.data.tags.join(', ');
       editorCharSource.value =
-        item.data.source === 'animadex' || item.data.source === 'manual'
-          ? item.data.source
-          : 'local';
+        CHARACTER_SOURCES.find((source) => source === item.data.source) ??
+        'local';
       editorCharAnimadexSlug.value = item.data.animadexSlug ?? '';
       editorCharNotes.value = item.data.notes ?? '';
     }
@@ -253,20 +250,25 @@ async function handleSave() {
     editorIsSaving.value = false;
   }
 }
-async function pickThumbnail() {
+const isOutputPickerOpen = ref(false);
+async function applyThumbnailFromPath(path: string) {
+  try {
+    const tempId = editorId.value || `tmp-${Date.now()}`;
+    const thumbId = await LibraryService.saveThumbnailFromPath(tempId, path);
+    editorThumbnailId.value = thumbId;
+    editorThumbnailPreview.value = LibraryService.getThumbnailUrl(thumbId);
+  } catch (err) {
+    console.warn('Thumbnail pick failed:', err);
+  }
+}
+async function pickThumbnailFile() {
   try {
     const path = await invoke<string | null>('pick_file', {
       title: 'Select Thumbnail Image',
       filterName: 'Images',
       filterExtensions: ['png', 'jpg', 'jpeg', 'webp']
     });
-    if (!path) return;
-
-    // We need an ID for the thumbnail filename — use a temp one if creating
-    const tempId = editorId.value || `tmp-${Date.now()}`;
-    const thumbId = await LibraryService.saveThumbnailFromPath(tempId, path);
-    editorThumbnailId.value = thumbId;
-    editorThumbnailPreview.value = LibraryService.getThumbnailUrl(thumbId);
+    if (path) await applyThumbnailFromPath(path);
   } catch (err) {
     console.warn('Thumbnail pick failed:', err);
   }
@@ -320,12 +322,12 @@ defineExpose({ create: openCreateEditor, edit: openEditEditor, closeDeleted });
           class="text-foreground flex items-center gap-2 text-sm font-bold"
         >
           <component
-            :is="categoryTabs.find((t) => t.id === activeTab)?.icon"
+            :is="LIBRARY_CATEGORY_TABS.find((t) => t.id === activeTab)?.icon"
             class="text-primary h-4 w-4"
           />
           {{
             editorMode === 'create'
-              ? `Add ${categoryTabs.find((t) => t.id === activeTab)?.label} Entry`
+              ? `Add ${LIBRARY_CATEGORY_TABS.find((t) => t.id === activeTab)?.label} Entry`
               : `Edit "${editorName}"`
           }}
         </DialogTitle>
@@ -622,6 +624,9 @@ defineExpose({ create: openCreateEditor, edit: openEditEditor, closeDeleted });
                         <SelectItem value="animadex"
                           >Imported from Animadex</SelectItem
                         >
+                        <SelectItem value="moss"
+                          >Imported from MOSS Catalog</SelectItem
+                        >
                         <SelectItem value="manual"
                           >Manual verification</SelectItem
                         >
@@ -665,7 +670,7 @@ defineExpose({ create: openCreateEditor, edit: openEditEditor, closeDeleted });
               ref="thumbnailDropZone"
               class="border-border hover:border-primary/50 bg-muted/20 relative flex aspect-3/4 w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed transition-colors"
               :class="isDraggingThumbnail && 'border-primary bg-primary/10'"
-              @click="pickThumbnail"
+              @click="isOutputPickerOpen = true"
             >
               <img
                 v-if="editorThumbnailPreview"
@@ -759,5 +764,11 @@ defineExpose({ create: openCreateEditor, edit: openEditEditor, closeDeleted });
       loraGridIndex === null ? '' : (editorLoras[loraGridIndex]?.name ?? '')
     "
     @select="selectLora"
+  />
+
+  <OutputImagePickerDialog
+    v-model:open="isOutputPickerOpen"
+    @select="(image) => applyThumbnailFromPath(image.path)"
+    @browse="pickThumbnailFile"
   />
 </template>

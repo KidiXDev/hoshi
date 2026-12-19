@@ -1,24 +1,31 @@
 mod animadex;
 mod app_data;
 mod booru;
+mod character_data;
+mod chat_images;
 mod civitai;
 mod comfy_paths;
 mod comfy_update;
 mod danbooru_wiki;
 mod download_manager;
+mod http_client;
+#[cfg(windows)]
+mod dropped_files;
 mod image_gallery;
 mod library_manager;
 mod model_manager;
+mod moss_catalog;
 mod network_cache;
 mod process_manager;
 mod prompt_suggestions;
 mod python;
 mod system_info;
+mod tag_autocomplete;
+mod wildcards;
 mod word_frequency;
 
 use comfy_paths::clean_path;
 use process_manager::ProcessManager;
-use std::sync::OnceLock;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -277,17 +284,8 @@ fn media_id(path: &str) -> (bool, String) {
 }
 
 fn danbooru_media(path: &str) -> Option<(Vec<u8>, String)> {
-    static CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
-    let client = CLIENT
-        .get_or_init(|| {
-            reqwest::blocking::Client::builder()
-                .user_agent("Koharu/1.0 (Danbooru Tag Wiki)")
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .ok()
-        })
-        .as_ref()?;
-    let response = client
+    let response = danbooru_wiki::client()
+        .ok()?
         .get(format!("https://cdn.donmai.us/{path}"))
         .send()
         .ok()
@@ -384,7 +382,28 @@ pub fn run() {
                 });
             },
         )
+        .register_asynchronous_uri_scheme_protocol(
+            "koharu-chat",
+            move |context, request, responder| {
+                let id = request.uri().path().trim_matches('/').to_string();
+                let app = context.app_handle().clone();
+                respond_in_background(responder, "private, max-age=31536000, immutable", move || {
+                    chat_images::media(&app, &id)
+                });
+            },
+        )
+        .register_asynchronous_uri_scheme_protocol(
+            "koharu-moss",
+            move |context, request, responder| {
+                let path = request.uri().path().trim_matches('/').to_string();
+                let app = context.app_handle().clone();
+                respond_in_background(responder, "public, max-age=2592000, immutable", move || {
+                    moss_catalog::media(&app, &path)
+                });
+            },
+        )
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_http::init())
         .setup(|app| {
             let gallery_cache_dir = app.path().app_config_dir()?.join(".cache").join("gallery");
             app.state::<image_gallery::GalleryFiles>()
@@ -394,6 +413,9 @@ pub fn run() {
                 .configure(app.path().app_config_dir()?)
                 .map_err(std::io::Error::other)?;
             network_cache::prune_expired_in_background(app.handle());
+            if let Err(error) = character_data::rebuild::ensure_config(app.handle()) {
+                eprintln!("Character Helper config: {error}");
+            }
             build_tray(app)?;
             if let (Some(window), Some(icon)) =
                 (app.get_webview_window("main"), app.default_window_icon())
@@ -401,6 +423,8 @@ pub fn run() {
                 window.set_icon(icon.clone())?;
                 #[cfg(windows)]
                 style_native_window(&window)?;
+                #[cfg(windows)]
+                dropped_files::install(&window)?;
             }
             Ok(())
         })
@@ -430,6 +454,7 @@ pub fn run() {
             booru::booru_favorites,
             booru::booru_favorite_set,
             booru::booru_clear_cache,
+            booru::booru_media_cache_stats,
             civitai::models,
             civitai::model_by_id,
             civitai::image_generation_data,
@@ -450,15 +475,17 @@ pub fn run() {
             model_manager::check_model_update,
             model_manager::delete_model,
             model_manager::move_model,
+            model_manager::import_model_files,
             model_manager::set_model_preview,
             download_manager::list,
             download_manager::pause,
             download_manager::resume,
             download_manager::cancel,
             download_manager::clear_history,
+            download_manager::retry,
+            download_manager::download_url,
             image_gallery::list_output_images,
             image_gallery::resolve_history_images,
-            process_manager::discover_local_models,
             image_gallery::prepare_output_gallery,
             image_gallery::clear_gallery_cache,
             image_gallery::gallery_cache_stats,
@@ -479,7 +506,29 @@ pub fn run() {
             prompt_suggestions::open_prompt_suggestions_folder,
             word_frequency::load_word_frequency_data,
             word_frequency::open_word_frequency_folder,
+            tag_autocomplete::load_tag_autocomplete_data,
+            tag_autocomplete::open_tag_autocomplete_folder,
+            wildcards::load_wildcards,
+            wildcards::open_wildcards_folder,
             animadex::animadex_request,
+            moss_catalog::moss_catalog_search,
+            moss_catalog::moss_catalog_facets,
+            moss_catalog::moss_catalog_dataset_status,
+            moss_catalog::moss_catalog_set_dataset_dir,
+            moss_catalog::moss_catalog_download_dataset,
+            moss_catalog::moss_catalog_cancel_download,
+            chat_images::chat_image_save,
+            chat_images::chat_image_prune,
+            character_data::character_data_fields,
+            character_data::character_data_autocomplete,
+            character_data::character_data_suggest,
+            character_data::character_data_preset,
+            character_data::character_data_randomize,
+            character_data::rebuild::character_data_status,
+            character_data::rebuild::character_data_reset_config,
+            character_data::rebuild::character_data_clear_downloads,
+            character_data::rebuild::character_data_rebuild,
+            character_data::rebuild::character_data_cancel_rebuild,
             network_cache::clear_network_cache,
             network_cache::get_network_cache_stats,
             system_info::get_system_specs,
@@ -489,6 +538,8 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                let _ = app.state::<ProcessManager>().stop(app.clone(), false);
+                character_data::rebuild::stop();
                 app.state::<download_manager::DownloadManager>()
                     .suspend_all(app, std::time::Duration::from_secs(5));
             }

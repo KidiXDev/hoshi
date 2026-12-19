@@ -119,6 +119,18 @@ describe('useWorkflowStore profiles', () => {
     setActivePinia(createPinia());
   });
 
+  it('keeps TSR and AuraFlow off in the MOSS defaults', async () => {
+    const workflow = await initializedWorkflow();
+
+    await workflow.switchProfile('moss');
+
+    expect(workflow.moss).toMatchObject({
+      tsrEnabled: false,
+      auraFlowEnabled: false,
+      auraFlowShift: 5
+    });
+  });
+
   it('save the current session and load MOSS defaults on switch', async () => {
     const workflow = await initializedWorkflow();
     workflow.positivePrompt = 'anima prompt';
@@ -135,7 +147,12 @@ describe('useWorkflowStore profiles', () => {
     expect(loadAppData).toHaveBeenCalledWith('workflow_session_state_moss');
     expect(saveAppData).toHaveBeenCalledWith('workflow_profile', 'moss');
     expect(workflow.profile).toBe('moss');
-    expect(workflow.sampler).toMatchObject({ steps: 25, cfg: 2.5 });
+    expect(workflow.sampler).toMatchObject({
+      steps: 25,
+      cfg: 3,
+      samplerName: 'er_sde',
+      scheduler: 'simple'
+    });
     expect(workflow.negativePrompt).toBe(
       'nsfw, worst quality, bad anatomy, watermark, jpeg artifact'
     );
@@ -159,6 +176,31 @@ describe('useWorkflowStore profiles', () => {
       expect.objectContaining({ positivePrompt: 'anima prompt' })
     );
     expect(saveAppData).toHaveBeenCalledWith('workflow_profile', 'moss');
+  });
+
+  it('keep current LoRAs and seed when remixing a history state', async () => {
+    const workflow = await initializedWorkflow();
+    workflow.loras = [];
+    workflow.sampler.seed = 7;
+    workflow.sampler.randomizeSeed = true;
+
+    const history = normalizeWorkflowState({
+      positivePrompt: 'from history',
+      loras: [
+        { id: 'a', name: 'style.safetensors', strength: 1, enabled: true }
+      ]
+    });
+    history.sampler = { ...history.sampler, steps: 40, seed: 123 };
+
+    workflow.applyWorkflowState(history, { remix: true });
+
+    expect(workflow.positivePrompt).toBe('from history');
+    expect(workflow.sampler).toMatchObject({
+      steps: 40,
+      seed: 7,
+      randomizeSeed: true
+    });
+    expect(workflow.loras).toEqual([]);
   });
 
   it('import a layout draft into the MOSS layout editor', async () => {

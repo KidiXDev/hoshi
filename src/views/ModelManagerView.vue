@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onActivated,
-  onDeactivated,
-  onMounted,
-  onUnmounted,
-  ref,
-  watch
-} from 'vue';
-import { useVirtualizer } from '@tanstack/vue-virtual';
+import { computed, onActivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
   ArrowDownUp,
@@ -37,7 +27,9 @@ import { toast } from 'vue-sonner';
 import PageLayout from '@/components/layout/PageLayout.vue';
 import NoticeBanner from '@/components/layout/NoticeBanner.vue';
 import FilterField from '@/components/common/FilterField.vue';
+import FilterSelectField from '@/components/common/FilterSelectField.vue';
 import FilterPopover from '@/components/common/FilterPopover.vue';
+import OutputImagePickerDialog from '@/components/common/OutputImagePickerDialog.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -74,10 +66,13 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@/components/ui/tooltip';
+import ModelImportDialog from '@/components/models/ModelImportDialog.vue';
 import ModelPreviewImage from '@/components/models/ModelPreviewImage.vue';
 import ModelSyncDialog from '@/components/models/ModelSyncDialog.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
+import { useModelFileDrop } from '@/composables/useModelFileDrop';
 import { useModelSyncDialog } from '@/composables/useModelSyncDialog';
+import { useVirtualCardGrid } from '@/composables/useVirtualCardGrid';
 import {
   loadCivitaiApiKey,
   useDeleteModelMutation,
@@ -94,7 +89,6 @@ import {
   onModelIndexProgress,
   onModelSyncProgress,
   pickPreviewImageFile,
-  readModelSidecar,
   showModelInFolder,
   syncAllModels,
   type LocalModel,
@@ -102,7 +96,7 @@ import {
   type ModelSyncProgress,
   type SyncAllResult
 } from '@/services/modelManager';
-import { isVideoMedia } from '@/services/civitai';
+import { useComfyStore } from '@/stores/comfyStore';
 import { useModelManagerStore } from '@/stores/modelManagerStore';
 import {
   cleanPath,
@@ -121,9 +115,6 @@ import {
 defineOptions({ name: 'ModelManagerView' });
 
 const GRID_GAP = 14;
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 53;
-const OVERSCAN_ROWS = 3;
 const CATEGORY_ORDER = [
   'checkpoints',
   'diffusion_models',
@@ -139,6 +130,7 @@ const CATEGORY_ORDER = [
 const MODEL_DRAG_MIME = 'application/x-koharu-model-id';
 
 const router = useRouter();
+const comfyStore = useComfyStore();
 const launcherStore = useLauncherStore();
 const store = useModelManagerStore();
 const { category, search, baseModel, sync, preview, sort, sortDir } =
@@ -164,13 +156,9 @@ const setPreview = useSetModelPreviewMutation();
 const removeModel = useDeleteModelMutation();
 const moveModel = useMoveModelMutation();
 
-const scrollViewport = ref<HTMLElement | null>(null);
-const gridWidth = ref(1200);
-const isViewActive = ref(true);
 const dismissedWarnings = ref(false);
 // Thumbnail failed → fall back to the full preview; full failed → placeholder.
-const thumbFailed = ref(new Set<string>());
-const failedImages = ref(new Set<string>());
+const failedPreviewUrls = ref(new Set<string>());
 const busyIds = ref(new Set<string>());
 const indexProgress = ref<ModelIndexProgress | null>(null);
 const syncDialogOpen = ref(false);
@@ -181,9 +169,21 @@ const syncRunning = ref(false);
 const syncIssues = ref<{ file: string; reason: string }[]>([]);
 const draggingId = ref<string>();
 const dropCategory = ref<string>();
+const {
+  isFileDrag,
+  importStatus,
+  isImportDialogOpen,
+  cancelImport,
+  closeImport,
+  onFileDragOver,
+  onFileDragLeave,
+  onFileDrop
+} = useModelFileDrop({
+  targetCategory: () => dropCategory.value ?? category.value,
+  markBusy,
+  onSynced: resetFailedPreviews
+});
 let dragStartTimer: ReturnType<typeof setTimeout> | undefined;
-let resizeObserver: ResizeObserver | null = null;
-let savedScrollTop = 0;
 let unlistenIndex: UnlistenFn | null = null;
 let unlistenSync: UnlistenFn | null = null;
 
@@ -217,7 +217,7 @@ const draggedModel = computed(() =>
   allModels.value.find((model) => model.id === draggingId.value)
 );
 const categoryPills = computed(() =>
-  draggedModel.value ? moveTargets.value : categories.value
+  draggedModel.value || isFileDrag.value ? moveTargets.value : categories.value
 );
 // Sort once per sort change; filtering (every keystroke) preserves that order.
 const sortedModels = computed(() =>
@@ -234,35 +234,20 @@ const unsyncedCount = computed(
     ).length
 );
 
-const columns = computed(() => {
-  if (gridWidth.value < 600) return 1;
-  if (gridWidth.value < 760) return 2;
-  if (gridWidth.value < 1000) return 3;
-  if (gridWidth.value < 1240) return 4;
-  if (gridWidth.value < 1480) return 5;
-  return 6;
+const {
+  columns,
+  virtualRows,
+  totalVirtualHeight,
+  rememberScroll,
+  scrollToTop,
+  activate: restoreScroll
+} = useVirtualCardGrid({
+  itemCount: () => filteredModels.value.length,
+  minColumns: 1,
+  columnBreakpoints: [600, 760, 1000, 1240, 1480],
+  gap: GRID_GAP,
+  footerHeight: 53
 });
-const cardWidth = computed(
-  () => (gridWidth.value - GRID_GAP * (columns.value - 1)) / columns.value
-);
-const rowHeight = computed(
-  () => cardWidth.value * CARD_ASPECT_RATIO + CARD_FOOTER_HEIGHT + GRID_GAP
-);
-const totalRows = computed(() =>
-  Math.ceil(filteredModels.value.length / columns.value)
-);
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: totalRows.value,
-    enabled: isViewActive.value,
-    getScrollElement: () => scrollViewport.value,
-    initialOffset: () => savedScrollTop,
-    estimateSize: () => rowHeight.value,
-    overscan: OVERSCAN_ROWS
-  }))
-);
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
 
 const syncPercent = computed(() => {
   const progress = syncProgress.value;
@@ -315,22 +300,32 @@ async function syncModel(model: LocalModel) {
   markBusy(model.id, true);
   try {
     const synced = await syncDialog.run(model);
-    if (synced) resetImageState(model.id);
+    if (synced) resetFailedPreviews();
   } finally {
     markBusy(model.id, false);
   }
 }
 
+const previewPickerModel = ref<LocalModel | null>(null);
+const isPreviewPickerOpen = ref(false);
+
+function openPreviewPicker(model: LocalModel) {
+  previewPickerModel.value = model;
+  isPreviewPickerOpen.value = true;
+}
+
 async function setPreviewFromFile(model: LocalModel) {
   const path = await pickPreviewImageFile(model.path);
-  if (!path) return;
+  if (path) await setPreviewFromPath(model, path);
+}
+
+async function setPreviewFromPath(model: LocalModel, path: string) {
   markBusy(model.id, true);
   try {
     await setPreview.mutateAsync({
       id: model.id,
       source: { kind: 'localPath', path }
     });
-    resetImageState(model.id);
     toast.success('Preview updated');
   } catch (error) {
     toast.error(`Preview update failed: ${String(error)}`);
@@ -342,20 +337,10 @@ async function setPreviewFromFile(model: LocalModel) {
 async function setPreviewFromCivitai(model: LocalModel) {
   markBusy(model.id, true);
   try {
-    const sidecar = await readModelSidecar(model.id);
-    const images = Array.isArray(sidecar?.images)
-      ? (sidecar.images as { url?: string; type?: string }[])
-      : [];
-    const sample = images.find((image) => image.url && !isVideoMedia(image));
-    if (!sample?.url) {
-      toast.warning('This model has no Civitai sample images.');
-      return;
-    }
     await setPreview.mutateAsync({
       id: model.id,
-      source: { kind: 'url', url: sample.url }
+      source: { kind: 'civitai', apiKey: await loadCivitaiApiKey() }
     });
-    resetImageState(model.id);
     toast.success('Preview fetched from Civitai');
   } catch (error) {
     toast.error(`Preview update failed: ${String(error)}`);
@@ -417,21 +402,30 @@ function onModelDragEnd() {
 }
 
 function canDropOn(target: string) {
-  return Boolean(draggedModel.value && draggedModel.value.category !== target);
+  return (
+    isFileDrag.value ||
+    Boolean(draggedModel.value && draggedModel.value.category !== target)
+  );
 }
 
 function onCategoryDragOver(event: DragEvent, target: string) {
   if (!canDropOn(target)) return;
+  dropCategory.value = target;
+  if (isFileDrag.value) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-  dropCategory.value = target;
 }
 
 function onCategoryDragLeave(target: string) {
   if (dropCategory.value === target) dropCategory.value = undefined;
 }
 
+watch(isFileDrag, (active) => {
+  if (!active) dropCategory.value = undefined;
+});
+
 function onCategoryDrop(event: DragEvent, target: string) {
+  if (isFileDrag.value) return;
   const model = draggedModel.value;
   onModelDragEnd();
   if (!model || model.category === target) return;
@@ -471,6 +465,7 @@ async function runSyncAll() {
       true
     );
     await indexQuery.refetch();
+    comfyStore.invalidateModelPreviews();
   } catch (error) {
     syncResult.value = {
       synced: 0,
@@ -494,32 +489,17 @@ function closeSyncDialog(open: boolean) {
 }
 
 function previewSrc(model: LocalModel) {
-  return modelPreviewUrl(model, !thumbFailed.value.has(model.id));
+  if (!model.previewPath) return '';
+  const sources = [modelPreviewUrl(model), modelPreviewUrl(model, false)];
+  return sources.find((src) => !failedPreviewUrls.value.has(src)) ?? '';
 }
 
-function onImageError(model: LocalModel) {
-  if (thumbFailed.value.has(model.id)) {
-    failedImages.value = new Set(failedImages.value).add(model.id);
-  } else {
-    thumbFailed.value = new Set(thumbFailed.value).add(model.id);
-  }
-}
-
-function resetImageState(id: string) {
-  const thumbs = new Set(thumbFailed.value);
-  const failed = new Set(failedImages.value);
-  thumbs.delete(id);
-  failed.delete(id);
-  thumbFailed.value = thumbs;
-  failedImages.value = failed;
+function resetFailedPreviews() {
+  failedPreviewUrls.value.clear();
 }
 
 function isLocalOnly(model: LocalModel) {
   return !model.civitai && model.syncAttemptedMs > 0;
-}
-
-function handleScroll(event: Event) {
-  savedScrollTop = (event.target as HTMLElement).scrollTop;
 }
 
 function clearSearch() {
@@ -530,32 +510,10 @@ function toggleSortDir() {
   sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
 }
 
-watch([search, category, baseModel, sync, preview, sort, sortDir], () => {
-  savedScrollTop = 0;
-  scrollViewport.value?.scrollTo({ top: 0 });
-});
-
-async function restoreScroll() {
-  isViewActive.value = true;
-  await nextTick();
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
-  if (scrollViewport.value) resizeObserver?.observe(scrollViewport.value);
-  rowVirtualizer.value.measure();
-  rowVirtualizer.value.scrollToOffset(savedScrollTop);
-}
-
-function deactivateView() {
-  isViewActive.value = false;
-  resizeObserver?.disconnect();
-}
+watch([search, category, baseModel, sync, preview, sort, sortDir], scrollToTop);
 
 onMounted(async () => {
   await store.loadState();
-  resizeObserver = new ResizeObserver(([entry]) => {
-    if (entry) gridWidth.value = entry.contentRect.width;
-  });
   unlistenIndex = await onModelIndexProgress((progress) => {
     indexProgress.value = progress.stage === 'done' ? null : progress;
   });
@@ -574,9 +532,7 @@ onMounted(async () => {
 onActivated(() => {
   void restoreScroll();
 });
-onDeactivated(deactivateView);
 onUnmounted(() => {
-  deactivateView();
   unlistenIndex?.();
   unlistenSync?.();
 });
@@ -587,6 +543,9 @@ onUnmounted(() => {
     title="Model Manager"
     subtitle="Installed checkpoints, LoRAs, VAEs and more — synced with Civitai"
     content-class="flex flex-col overflow-hidden p-0"
+    @dragover="onFileDragOver"
+    @dragleave="onFileDragLeave"
+    @drop="onFileDrop"
   >
     <template #icon>
       <HardDrive class="h-4 w-4" />
@@ -675,25 +634,12 @@ onUnmounted(() => {
               :columns="2"
               @reset="resetFilterPopover"
             >
-              <FilterField label="Base model">
-                <Select v-model="baseModel">
-                  <SelectTrigger class="w-full text-xs">
-                    <SelectValue placeholder="Base model" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup class="max-h-40 overflow-y-auto">
-                      <SelectItem value="all">All base models</SelectItem>
-                      <SelectItem
-                        v-for="value in baseModels"
-                        :key="value"
-                        :value="value"
-                      >
-                        {{ value }}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </FilterField>
+              <FilterSelectField
+                v-model="baseModel"
+                label="Base model"
+                all-label="All base models"
+                :options="baseModels"
+              />
 
               <FilterField label="Civitai">
                 <Select v-model="sync">
@@ -825,9 +771,9 @@ onUnmounted(() => {
     </template>
 
     <div
-      ref="scrollViewport"
+      ref="gridViewport"
       class="min-h-0 flex-1 overflow-y-auto p-5"
-      @scroll.passive="handleScroll"
+      @scroll.passive="rememberScroll"
     >
       <NoticeBanner
         v-if="!launcherStore.hasComfyDirectory"
@@ -992,13 +938,13 @@ onUnmounted(() => {
                   class="bg-muted/40 relative aspect-3/4 w-full overflow-hidden select-none"
                 >
                   <ModelPreviewImage
-                    v-if="model.previewPath && !failedImages.has(model.id)"
+                    v-if="previewSrc(model)"
                     :key="previewSrc(model)"
                     :src="previewSrc(model)"
                     :alt="`${displayName(model)} preview`"
                     :icon="categoryIcon(model)"
                     fit="cover"
-                    @error="onImageError(model)"
+                    @error="failedPreviewUrls.add(previewSrc(model))"
                   />
                   <div
                     v-else
@@ -1130,9 +1076,9 @@ onUnmounted(() => {
               </ContextMenuItem>
               <ContextMenuItem
                 :disabled="isBusy(model)"
-                @select="setPreviewFromFile(model)"
+                @select="openPreviewPicker(model)"
               >
-                <ImageIcon /> Set preview from file…
+                <ImageIcon /> Set preview…
               </ContextMenuItem>
               <ContextMenuItem
                 :disabled="isBusy(model) || !model.civitai"
@@ -1270,5 +1216,22 @@ onUnmounted(() => {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <ModelImportDialog
+      :open="isImportDialogOpen"
+      :status="importStatus"
+      @cancel="cancelImport"
+      @close="closeImport"
+    />
+
+    <OutputImagePickerDialog
+      v-model:open="isPreviewPickerOpen"
+      @select="
+        (image) =>
+          previewPickerModel &&
+          setPreviewFromPath(previewPickerModel, image.path)
+      "
+      @browse="previewPickerModel && setPreviewFromFile(previewPickerModel)"
+    />
   </PageLayout>
 </template>

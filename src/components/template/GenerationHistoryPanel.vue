@@ -7,6 +7,7 @@ import {
   Maximize2,
   Scaling,
   ScanFace,
+  Shuffle,
   Trash2,
   Wand2,
   WandSparkles,
@@ -55,8 +56,8 @@ function selectImage(item: HistoryItem) {
   };
 }
 
-function applySettings(item: HistoryItem) {
-  workflowStore.applyWorkflowState(item.workflowState);
+function applySettings(item: HistoryItem, remix = false) {
+  workflowStore.applyWorkflowState(item.workflowState, { remix });
   selectImage(item);
 }
 
@@ -179,6 +180,24 @@ function formatTime(timestamp: number) {
                     variant="outline"
                     size="iconXs"
                     class="h-6 w-6 border-white/20 bg-black/60 text-white backdrop-blur-xs hover:bg-black/80 hover:text-white"
+                    title="Apply all settings"
+                    @click.stop="applySettings(item)"
+                  >
+                    <Wand2 class="h-3 w-3" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="iconXs"
+                    class="h-6 w-6 border-white/20 bg-black/60 text-white backdrop-blur-xs hover:bg-black/80 hover:text-white"
+                    title="Remix (keep current LoRAs and seed)"
+                    @click.stop="applySettings(item, true)"
+                  >
+                    <Shuffle class="h-3 w-3" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="iconXs"
+                    class="h-6 w-6 border-white/20 bg-black/60 text-white backdrop-blur-xs hover:bg-black/80 hover:text-white"
                     title="View fullscreen"
                     @click.stop="openLightbox(item)"
                   >
@@ -195,22 +214,9 @@ function formatTime(timestamp: number) {
                   </Button>
                 </div>
 
-                <!-- Bottom Row: Timestamp and Apply Button -->
-                <div class="flex items-center justify-between gap-1">
-                  <span class="truncate font-mono text-xs text-white/80">
-                    {{ formatTime(item.timestamp) }}
-                  </span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    class="h-6 cursor-pointer gap-1 px-1.5 text-xs font-medium shadow-xs"
-                    title="Apply settings to workflow"
-                    @click.stop="applySettings(item)"
-                  >
-                    <Wand2 class="h-3 w-3" />
-                    <span>Apply</span>
-                  </Button>
-                </div>
+                <span class="truncate font-mono text-xs text-white/80">
+                  {{ formatTime(item.timestamp) }}
+                </span>
               </div>
             </div>
           </ContextMenuTrigger>
@@ -220,6 +226,9 @@ function formatTime(timestamp: number) {
             </ContextMenuItem>
             <ContextMenuItem @select="applySettings(item)">
               <Wand2 /> Apply Settings
+            </ContextMenuItem>
+            <ContextMenuItem @select="applySettings(item, true)">
+              <Shuffle /> Remix
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem

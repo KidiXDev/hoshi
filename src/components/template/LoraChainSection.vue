@@ -14,18 +14,20 @@ import {
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Slider } from '@/components/ui/slider';
+import { Switch } from '@/components/ui/switch';
 import EditableNumberBadge from '../common/EditableNumberBadge.vue';
 import LoraPresetDialog from '../common/LoraPresetDialog.vue';
 import ModelGridSelectorDialog from '../common/ModelGridSelectorDialog.vue';
+import ModelHoverPreview, {
+  anchorHoverPreview,
+  type HoverPreview
+} from '../common/ModelHoverPreview.vue';
 import LoraTriggerWords from './LoraTriggerWords.vue';
-import { ComfyApi } from '../../services/comfyApi';
 import { appendPromptTerms, removePromptTerm } from '../../utils/promptTools';
 import { useComfyStore } from '../../stores/comfyStore';
-import { useLauncherStore } from '../../stores/launcherStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
 
 const comfyStore = useComfyStore();
-const launcherStore = useLauncherStore();
 const workflowStore = useWorkflowStore();
 const stack = defineModel<LoraItem[]>('loras');
 const loras = computed({
@@ -57,7 +59,15 @@ function removeTriggerWord(word: string) {
 const isLoraPresetManagerOpen = ref(false);
 const isLoraGridOpen = ref(false);
 const editingLoraIndex = ref<number | null>(null);
-const failedImageSet = ref(new Set<string>());
+const failedPreviewUrls = ref(new Set<string>());
+
+const allLorasEnabled = computed({
+  get: () =>
+    loras.value.length > 0 && loras.value.every((lora) => lora.enabled),
+  set: (enabled: boolean) => {
+    for (const lora of loras.value) lora.enabled = enabled;
+  }
+});
 
 const loraOptions = computed(() => {
   if (comfyStore.availableLoras.length > 0) {
@@ -81,28 +91,14 @@ function handleLoraSelect(model: string) {
 }
 
 function getLoraPreviewUrl(name: string, res = 200): string {
-  return ComfyApi.getModelPreviewUrl(
-    launcherStore.config.serverUrl,
-    'loras',
-    name,
-    res
-  );
+  return comfyStore.modelPreviewUrl('loras', name, res);
 }
 
-// Floating preview on thumbnail hover — same geometry as SearchableSelect
-const PREVIEW_W = 180;
-const PREVIEW_H = 240;
-const hovered = ref<{ name: string; x: number; y: number } | null>(null);
+const hovered = ref<HoverPreview | null>(null);
 
 function showPreview(name: string, event: PointerEvent) {
-  if (failedImageSet.value.has(name)) return;
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const fitsRight = rect.right + 8 + PREVIEW_W <= window.innerWidth;
-  hovered.value = {
-    name,
-    x: fitsRight ? rect.right + 8 : rect.left - 8 - PREVIEW_W,
-    y: Math.min(rect.top, window.innerHeight - PREVIEW_H - 8)
-  };
+  if (failedPreviewUrls.value.has(getLoraPreviewUrl(name))) return;
+  hovered.value = anchorHoverPreview(name, getLoraPreviewUrl(name, 300), event);
 }
 </script>
 
@@ -131,6 +127,13 @@ function showPreview(name: string, event: PointerEvent) {
         >
           LOCKED
         </span>
+        <Switch
+          v-if="loras.length > 0"
+          v-model="allLorasEnabled"
+          :disabled="!comfyStore.isConnected"
+          title="Toggle all LoRAs"
+          aria-label="Toggle all LoRAs"
+        />
       </div>
 
       <div class="flex items-center gap-1.5">
@@ -244,13 +247,14 @@ function showPreview(name: string, event: PointerEvent) {
               @pointerleave="hovered = null"
             >
               <img
-                v-if="!failedImageSet.has(lora.name)"
-                :src="getLoraPreviewUrl(lora.name, 200)"
+                v-if="!failedPreviewUrls.has(getLoraPreviewUrl(lora.name))"
+                :key="lora.name"
+                :src="getLoraPreviewUrl(lora.name)"
                 :alt="lora.name"
                 loading="lazy"
                 decoding="async"
                 class="h-full w-full object-cover"
-                @error="failedImageSet.add(lora.name)"
+                @error="failedPreviewUrls.add(getLoraPreviewUrl(lora.name))"
               />
               <div
                 v-else
@@ -362,26 +366,6 @@ function showPreview(name: string, event: PointerEvent) {
       @select="handleLoraSelect"
     />
 
-    <!-- Floating hover preview -->
-    <Teleport defer to="#app-content">
-      <div
-        v-if="hovered"
-        class="border-border bg-popover pointer-events-none fixed z-60 overflow-hidden rounded-md border shadow-lg"
-        :style="{
-          left: `${hovered.x}px`,
-          top: `${hovered.y}px`,
-          width: `${PREVIEW_W}px`,
-          height: `${PREVIEW_H}px`
-        }"
-      >
-        <img
-          :key="hovered.name"
-          :src="getLoraPreviewUrl(hovered.name, 300)"
-          :alt="hovered.name"
-          decoding="async"
-          class="h-full w-full object-cover"
-        />
-      </div>
-    </Teleport>
+    <ModelHoverPreview :preview="hovered" />
   </div>
 </template>

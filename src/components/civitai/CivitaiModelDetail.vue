@@ -1002,9 +1002,10 @@ onUnmounted(() => {
           <span>Apply to Workflow</span>
         </Button>
       </template>
-      <template v-if="activeImage?.meta" #inspector>
+      <template #inspector>
         <CivitaiSampleMetadata
           :active-image="activeImage"
+          :loading="imageMetaQuery.isFetching.value"
           :applied-to-workflow="appliedToWorkflow"
           :copied-key="copiedKey"
           @apply="applyParametersToWorkflow"

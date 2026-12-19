@@ -81,7 +81,7 @@ export interface ComfyWsExecutedMessage {
   };
 }
 
-export interface ComfyWsStatusMessage {
+interface ComfyWsStatusMessage {
   type: 'status';
   data: {
     status: {
@@ -134,7 +134,7 @@ export interface BridgeModelsResponse {
   error?: string;
 }
 
-export interface BridgeSystemDevice {
+interface BridgeSystemDevice {
   index: number;
   name: string;
   total_vram_mb: number;
@@ -151,11 +151,6 @@ export interface BridgeSystemResponse {
   cuda_available: boolean;
   cuda_version?: string | null;
   devices: BridgeSystemDevice[];
-}
-
-export interface ComfyWsGenericMessage {
-  type: 'crystools.monitor' | 'progress_state' | string;
-  data: unknown;
 }
 
 export type ComfyWsMessage =

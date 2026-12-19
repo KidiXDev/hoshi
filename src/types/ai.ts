@@ -1,30 +1,60 @@
-export interface AiConfig {
+export type AiProviderKind = 'openrouter' | 'openai-compatible';
+
+export type AiReasoningEffort =
+  | 'default'
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh';
+
+export interface AiProfile {
+  id: string;
+  name: string;
+  provider: AiProviderKind;
   apiKey: string;
+  baseUrl: string;
   selectedModel: string;
-  titleModel?: string;
+  temperature: number;
+  topP: number | null;
+  contextTokenLimit: number;
+  maxOutputTokens: number;
+  reasoningEffort: AiReasoningEffort;
+  providerOverride: string;
+  allowProviderFallbacks: boolean;
+  visionSupport: boolean;
+  customHeaders: string;
+}
+
+export type AiTask = 'title' | 'enhancer';
+
+interface AiTaskOverride {
+  profileId: string;
+  model: string;
+}
+
+export interface AiConfig {
+  profiles: AiProfile[];
+  activeProfileId: string;
+  overrides: Record<AiTask, AiTaskOverride>;
+  maxToolSteps: number;
   customSystemPrompt: string;
   enhancerSystemPrompt?: string;
   mossCustomSystemPrompt?: string;
   mossEnhancerSystemPrompt?: string;
   enhancerUsesAssistantInstruction?: boolean;
   autoApply: boolean;
-  temperature: number;
-  contextTokenLimit: number;
-  maxOutputTokens: number;
-  reasoningEffort?:
-    'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
-  providerOverride?: string;
-  allowProviderFallbacks?: boolean;
 }
 
-export interface OpenRouterModelArchitecture {
+interface OpenRouterModelArchitecture {
   modality?: string;
   input_modalities?: string[];
   output_modalities?: string[];
   tokenizer?: string;
 }
 
-export interface OpenRouterModelPricing {
+interface OpenRouterModelPricing {
   prompt?: string;
   completion?: string;
   image?: string;
@@ -46,6 +76,9 @@ export type ToolName =
   | 'search_animadex'
   | 'retrieve_animadex_tag_by_id'
   | 'search_character_library'
+  | 'search_character_data'
+  | 'roll_character_look'
+  | 'search_moss_catalog'
   | 'inject_positive_prompt'
   | 'inject_negative_prompt'
   | 'queue_generation';
@@ -69,7 +102,7 @@ export interface ChatMessageAttachment {
 
 export interface ChatMessageMention {
   id: string;
-  source: 'booru' | 'animadex-character' | 'library-character';
+  source: 'booru' | 'animadex-character' | 'library-character' | 'moss-catalog';
   sourceId: string;
   label: string;
   detail: string;
@@ -80,7 +113,7 @@ export interface ChatMessageMention {
   imageUnavailable?: boolean;
 }
 
-export type AgentStep =
+type AgentStep =
   | 'thinking'
   | 'inspecting'
   | 'searching'

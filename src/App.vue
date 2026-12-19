@@ -156,8 +156,8 @@ onUnmounted(() => {
             <ComfyUiWorkspace v-if="comfyUiVisited" v-show="isComfyUi" />
             <RouterView v-slot="{ Component }">
               <KeepAlive
-                include="BooruGalleryView,CivitaiBrowserView,CivitaiModelDetailView,ImageViewerView,UpscalerView,RemoveBackgroundView,FaceDetailerView,AnimadexExploreView,DanbooruWikiView,ModelManagerView"
-                :max="10"
+                include="BooruGalleryView,CivitaiBrowserView,CivitaiModelDetailView,ImageViewerView,UpscalerView,RemoveBackgroundView,FaceDetailerView,AnimadexExploreView,MossCatalogView,DanbooruWikiView,ModelManagerView"
+                :max="3"
               >
                 <component :is="Component" />
               </KeepAlive>

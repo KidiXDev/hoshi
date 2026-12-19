@@ -1,12 +1,13 @@
 /**
  * @vitest-environment happy-dom
  */
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { saveAppData } from '@/services/appStorage';
 import { useAiStore } from '@/stores/aiStore';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nextTick } from 'vue';
+import { defineComponent, h, nextTick } from 'vue';
 import AiSettings from './AiSettings.vue';
 
 vi.mock(import('@/services/appStorage'), () => ({
@@ -22,12 +23,20 @@ vi.mock(import('@/services/aiService'), async (importOriginal) => ({
 
 enableAutoUnmount(afterEach);
 
+const SettingsShell = defineComponent({
+  emits: ['saved'],
+  setup:
+    (_, { emit }) =>
+    () =>
+      h(TooltipProvider, () => h(AiSettings, { onSaved: () => emit('saved') }))
+});
+
 async function mountSettings() {
   const pinia = createPinia();
   setActivePinia(pinia);
   const store = useAiStore();
   await vi.waitUntil(() => store.isLoaded);
-  const wrapper = mount(AiSettings, { global: { plugins: [pinia] } });
+  const wrapper = mount(SettingsShell, { global: { plugins: [pinia] } });
   return { store, wrapper, autoApply: wrapper.get('#ai-auto-apply-switch') };
 }
 

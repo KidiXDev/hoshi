@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,8 +16,32 @@ const BRIDGE_FILES: &[(&str, &str)] = &[
         include_str!("../../comfyui-koharu-bridge/src/__init__.py"),
     ),
     (
+        "src/accelerators.py",
+        include_str!("../../comfyui-koharu-bridge/src/accelerators.py"),
+    ),
+    (
+        "src/moss_booster.py",
+        include_str!("../../comfyui-koharu-bridge/src/moss_booster.py"),
+    ),
+    (
+        "src/mg_cache.py",
+        include_str!("../../comfyui-koharu-bridge/src/mg_cache.py"),
+    ),
+    (
+        "src/mg_calibration.py",
+        include_str!("../../comfyui-koharu-bridge/src/mg_calibration.py"),
+    ),
+    (
         "src/models.py",
         include_str!("../../comfyui-koharu-bridge/src/models.py"),
+    ),
+    (
+        "src/nodes.py",
+        include_str!("../../comfyui-koharu-bridge/src/nodes.py"),
+    ),
+    (
+        "src/postfx.py",
+        include_str!("../../comfyui-koharu-bridge/src/postfx.py"),
     ),
     (
         "src/previews.py",
@@ -47,7 +70,7 @@ pub struct LogPayload {
     pub timestamp: u64,
 }
 
-pub(crate) fn emit_sys_log(app_handle: &AppHandle, message: String) {
+pub(crate) fn emit_log(app_handle: &AppHandle, stream: &str, message: String) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -56,11 +79,15 @@ pub(crate) fn emit_sys_log(app_handle: &AppHandle, message: String) {
     let _ = app_handle.emit(
         "comfyui-log",
         LogPayload {
-            stream: "system".to_string(),
+            stream: stream.to_string(),
             message,
             timestamp: now,
         },
     );
+}
+
+pub(crate) fn emit_sys_log(app_handle: &AppHandle, message: String) {
+    emit_log(app_handle, "system", message);
 }
 
 fn auto_inject_bridge_node(comfy_dir: &Path, app_handle: &AppHandle) {
@@ -172,30 +199,6 @@ fn wait_for_exit(
     Ok(None)
 }
 
-#[tauri::command]
-pub async fn discover_local_models(
-    working_dir: String,
-    python_path: String,
-    args: Vec<String>,
-) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let work = PathBuf::from(clean_path(&working_dir));
-        let root = comfy_root(&working_dir)?
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        let args = serde_json::to_string(&args).map_err(|error| error.to_string())?;
-        let python = python::resolve_executable(&python_path, &work)?;
-        python::run_json(
-            &python,
-            &work,
-            python::LOCAL_MODEL_DISCOVERY,
-            &[root.as_os_str(), OsStr::new(&args)],
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
 fn github_repo_name(url: &str) -> Result<&str, String> {
     let path = url
         .trim()
@@ -229,7 +232,43 @@ pub(crate) fn hide_command_window(command: &mut Command) {
 #[cfg(not(windows))]
 pub(crate) fn hide_command_window(_command: &mut Command) {}
 
-fn kill_process_tree(child: &mut Child) -> std::io::Result<()> {
+#[cfg(windows)]
+fn close_with_app(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &raw const limits as *const std::ffi::c_void,
+            std::mem::size_of_val(&limits) as u32,
+        )
+        .ok()?;
+        Some(job.0 as usize)
+    });
+    if let Some(job) = job {
+        unsafe {
+            let _ = AssignProcessToJobObject(HANDLE(*job as *mut _), HANDLE(child.as_raw_handle()));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn close_with_app(_child: &Child) {}
+
+pub(crate) fn kill_process_tree(child: &mut Child) -> std::io::Result<()> {
     if cfg!(windows) {
         let mut taskkill = Command::new("taskkill");
         taskkill
@@ -408,6 +447,7 @@ impl ProcessManager {
             )
         })?;
 
+        close_with_app(&child);
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
