@@ -1,10 +1,15 @@
+<script lang="ts">
+let lastActiveTab: string | undefined;
+</script>
+
 <script setup lang="ts">
 import BooruSettings from '@/components/settings/BooruSettings.vue';
 import AiSettings from '@/components/settings/AiSettings.vue';
 import CharacterHelperSettings from '@/components/settings/CharacterHelperSettings.vue';
 import MossCatalogSettings from '@/components/settings/MossCatalogSettings.vue';
 import SystemInfoSettings from '@/components/settings/SystemInfoSettings.vue';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { useScrollMemory } from '@/composables/useScrollMemory';
 import { useDebounceFn } from '@vueuse/core';
 import { useRoute } from 'vue-router';
 import { invoke } from '@tauri-apps/api/core';
@@ -111,8 +116,15 @@ const tabs = [
   { id: 'system', label: 'System Information', icon: MonitorCog }
 ] as const;
 type SettingsTab = (typeof tabs)[number]['id'];
-const requestedTab = tabs.find((tab) => tab.id === useRoute().query.tab)?.id;
-const activeTab = ref<SettingsTab>(requestedTab ?? 'comfyui');
+const requestedTab = useRoute().query.tab ?? lastActiveTab;
+const activeTab = ref<SettingsTab>(
+  tabs.find((tab) => tab.id === requestedTab)?.id ?? 'comfyui'
+);
+watch(activeTab, (tab) => (lastActiveTab = tab));
+useScrollMemory(
+  () => `settings:${activeTab.value}`,
+  useTemplateRef('contentScroll')
+);
 
 const workingDir = ref(launcherStore.config.workingDir);
 const pythonPath = ref(launcherStore.config.pythonPath);
@@ -703,7 +715,7 @@ void loadCacheStats();
       </nav>
 
       <!-- Section content -->
-      <div class="min-w-0 flex-1 overflow-y-auto p-6">
+      <div ref="contentScroll" class="min-w-0 flex-1 overflow-y-auto p-6">
         <div class="flex flex-col gap-5 pb-8">
           <!-- ComfyUI -->
           <template v-if="activeTab === 'comfyui'">

@@ -1,6 +1,10 @@
+<script lang="ts">
+let lastActiveGroup = 'all';
+</script>
+
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core';
-import { computed, onMounted, shallowRef } from 'vue';
+import { computed, onMounted, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Dices, Loader2, Settings } from '@lucide/vue';
 import CharacterDatasetMissing from '@/components/character-helper/CharacterDatasetMissing.vue';
@@ -14,6 +18,7 @@ import SaveCharacterToLibraryDialog from '@/components/character-helper/SaveChar
 import NoticeBanner from '@/components/layout/NoticeBanner.vue';
 import PageLayout from '@/components/layout/PageLayout.vue';
 import StudioLayout from '@/components/layout/StudioLayout.vue';
+import { useScrollMemory } from '@/composables/useScrollMemory';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -48,7 +53,12 @@ const FIELD_HINTS: Record<string, string> = {
 const router = useRouter();
 const store = useCharacterHelperStore();
 const saveDialogOpen = shallowRef(false);
-const activeGroup = shallowRef('all');
+const activeGroup = shallowRef(lastActiveGroup);
+watch(activeGroup, (group) => (lastActiveGroup = group));
+useScrollMemory(
+  () => `character-helper:${activeGroup.value}`,
+  useTemplateRef('fieldsScroll')
+);
 
 const groups = computed(() => {
   const out = new Map<string, CharacterField[]>();
@@ -222,7 +232,10 @@ onMounted(() => store.run(store.load));
         />
       </template>
 
-      <div class="@container h-full overflow-y-auto pr-1.5 pb-4 pl-1">
+      <div
+        ref="fieldsScroll"
+        class="@container h-full overflow-y-auto pr-1.5 pb-4 pl-1"
+      >
         <div class="flex flex-col gap-6">
           <CharacterFieldGroup
             v-for="[group, defs] in visibleGroups"

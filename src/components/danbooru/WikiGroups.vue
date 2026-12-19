@@ -1,5 +1,9 @@
+<script lang="ts">
+let lastActiveGroupKey = '';
+</script>
+
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   BookOpen,
@@ -20,6 +24,7 @@ import {
 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useScrollMemory } from '@/composables/useScrollMemory';
 import { wikiPath, type WikiGroup } from '@/services/danbooruWiki';
 import WikiTagChip from './WikiTagChip.vue';
 
@@ -33,7 +38,14 @@ const props = defineProps<{ groups: WikiGroup[] }>();
 const router = useRouter();
 
 const groupQuery = ref('');
-const activeGroupKey = ref('');
+const activeGroupKey = ref(lastActiveGroupKey);
+watch(activeGroupKey, (key) => (lastActiveGroupKey = key));
+useScrollMemory('danbooru-wiki-groups', useTemplateRef('groupListScroll'));
+useScrollMemory(
+  () => `danbooru-wiki-group:${activeGroupKey.value}`,
+  useTemplateRef('topicsScroll'),
+  () => !groupQuery.value.trim()
+);
 
 function getGroupIcon(title: string) {
   const lower = title.toLowerCase();
@@ -200,7 +212,7 @@ const searchResults = computed(() => {
       </div>
 
       <!-- Categorized Collections List -->
-      <div class="flex-1 space-y-4 overflow-y-auto p-2">
+      <div ref="groupListScroll" class="flex-1 space-y-4 overflow-y-auto p-2">
         <div
           v-if="groupedByCategory.length === 0"
           class="text-muted-foreground py-12 text-center text-xs"
@@ -329,7 +341,11 @@ const searchResults = computed(() => {
       </div>
 
       <!-- Topics Content Area -->
-      <div v-if="activeGroup" class="flex-1 overflow-y-auto p-6">
+      <div
+        v-if="activeGroup"
+        ref="topicsScroll"
+        class="flex-1 overflow-y-auto p-6"
+      >
         <!-- Search Filtered Results State -->
         <div v-if="groupQuery.trim()" class="space-y-4">
           <div

@@ -5,6 +5,7 @@ import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
 import { useComfyUiWorkspace } from '@/composables/useComfyUiWorkspace';
+import { useScrollMemory } from '@/composables/useScrollMemory';
 import ModelSection from '@/components/template/ModelSection.vue';
 import AdvancedSettingsSection from '@/components/template/AdvancedSettingsSection.vue';
 import PromptSection from '@/components/template/PromptSection.vue';
@@ -46,6 +47,7 @@ const historyPanel =
   useTemplateRef<
     Pick<InstanceType<typeof SplitterPanel>, 'collapse' | 'expand'>
   >('historyPanel');
+useScrollMemory('workflow', useTemplateRef('paramsScroll'));
 const isHistoryHandleDragging = shallowRef(false);
 const showHistoryHandle = computed(
   () => historyStore.isPanelOpen || isHistoryHandleDragging.value
@@ -217,7 +219,10 @@ async function viewWorkflow() {
         :max-size="65"
         class="h-full min-h-0 min-w-0"
       >
-        <div class="flex h-full flex-col gap-3 overflow-y-auto pr-2">
+        <div
+          ref="paramsScroll"
+          class="flex h-full flex-col gap-3 overflow-y-auto pr-2"
+        >
           <!-- Section Header -->
           <div class="flex items-center justify-between pt-0.5 pb-1">
             <h2 class="text-primary text-xs font-bold tracking-wider uppercase">
