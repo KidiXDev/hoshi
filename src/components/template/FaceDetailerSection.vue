@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDetailPassControls } from '@/composables/useDetailPassControls';
+import { sliderBinding } from '@/utils/sliderBinding';
 import { computed, watch } from 'vue';
 import SearchableSelect from '../common/SearchableSelect.vue';
 import { Textarea } from '@/components/ui/textarea';
@@ -30,25 +32,14 @@ const comfyStore = useComfyStore();
 const workflowStore = useWorkflowStore();
 const settings = computed(() => props.settings ?? workflowStore.faceDetailer);
 
-const samplerOptions = computed(() =>
-  comfyStore.availableSamplers.length > 0
-    ? comfyStore.availableSamplers
-    : ['er_sde', 'euler', 'euler_ancestral', 'dpmpp_2m', 'dpmpp_sde']
-);
-
-const schedulerOptions = computed(() =>
-  comfyStore.availableSchedulers.length > 0
-    ? comfyStore.availableSchedulers
-    : ['simple', 'normal', 'karras', 'exponential', 'sgm_uniform']
-);
-
-const turboLoraOptions = computed(() =>
-  Array.from(
-    new Set(
-      [settings.value.turboLora, ...comfyStore.availableLoras].filter(Boolean)
-    )
-  )
-);
+const {
+  samplerOptions,
+  schedulerOptions,
+  turboLoraOptions,
+  controlledSteps,
+  stepsSlider,
+  cfgSlider
+} = useDetailPassControls(settings);
 
 const segmentationModel = computed({
   get: () => settings.value.segmModel || NO_SEGMENTATION,
@@ -56,42 +47,6 @@ const segmentationModel = computed({
     settings.value.segmModel = value === NO_SEGMENTATION ? '' : value;
   }
 });
-
-const controlledSteps = computed({
-  get: () =>
-    settings.value.turboEnabled
-      ? settings.value.turboSteps
-      : settings.value.steps,
-  set: (value: number) => {
-    if (settings.value.turboEnabled) settings.value.turboSteps = value;
-    else settings.value.steps = value;
-  }
-});
-
-function sliderBinding(
-  getter: () => number,
-  setter: (value: number) => void,
-  decimals = 2
-) {
-  return computed({
-    get: () => [getter()],
-    set: (value: number[]) => {
-      if (value[0] !== undefined) setter(Number(value[0].toFixed(decimals)));
-    }
-  });
-}
-
-const stepsSlider = sliderBinding(
-  () => controlledSteps.value,
-  (value) => (controlledSteps.value = value),
-  0
-);
-
-const cfgSlider = sliderBinding(
-  () => settings.value.cfg,
-  (value) => (settings.value.cfg = value),
-  1
-);
 
 const thresholdSlider = sliderBinding(
   () => settings.value.bboxThreshold,

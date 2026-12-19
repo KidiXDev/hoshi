@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ImagePlus, Loader2, Trash2, Upload } from '@lucide/vue';
-import { computed, ref, useTemplateRef } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 import { Button } from '@/components/ui/button';
 import { useImageDropZone } from '@/composables/useImageDropZone';
-import { imageExtension, isImageFile } from '@/utils/imageFiles';
+import { useInputImageUpload } from '@/composables/useInputImageUpload';
 import WorkflowField from './WorkflowField.vue';
 import { ComfyApi } from '../../services/comfyApi';
 import { useLauncherStore } from '../../stores/launcherStore';
@@ -13,8 +13,8 @@ defineProps<{ label: string; hint: string }>();
 
 const launcherStore = useLauncherStore();
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput');
-const isUploading = ref(false);
-const errorMessage = ref('');
+const { isUploading, errorMessage, showError, uploadImageFile } =
+  useInputImageUpload();
 
 const imageUrl = computed(() =>
   imageName.value
@@ -27,30 +27,9 @@ const imageUrl = computed(() =>
     : ''
 );
 
-function showError(error: unknown) {
-  errorMessage.value = error instanceof Error ? error.message : String(error);
-}
-
 async function upload(file?: File) {
-  if (!file) return;
-  if (!isImageFile(file)) {
-    errorMessage.value = 'Please choose an image file.';
-    return;
-  }
-  isUploading.value = true;
-  errorMessage.value = '';
-  try {
-    const uploaded = await ComfyApi.uploadImage(
-      launcherStore.config.serverUrl,
-      file,
-      `koharu-${crypto.randomUUID()}${imageExtension(file)}`
-    );
-    imageName.value = uploaded.name;
-  } catch (error) {
-    showError(error);
-  } finally {
-    isUploading.value = false;
-  }
+  const name = await uploadImageFile(file);
+  if (name) imageName.value = name;
 }
 
 function uploadPicked(event: Event) {

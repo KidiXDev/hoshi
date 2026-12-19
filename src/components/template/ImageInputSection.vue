@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import SearchableSelect from '../common/SearchableSelect.vue';
 import { useImageDropZone } from '@/composables/useImageDropZone';
-import { imageExtension, isImageFile } from '@/utils/imageFiles';
+import { useInputImageUpload } from '@/composables/useInputImageUpload';
+import ImageUploadArea from './ImageUploadArea.vue';
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
 import {
   AlertCircle,
   ArrowRight,
   ImagePlus,
-  Loader2,
   Paintbrush,
-  Trash2,
-  Upload,
   WandSparkles,
   X
 } from '@lucide/vue';
@@ -40,9 +38,9 @@ const comfyStore = useComfyStore();
 const launcherStore = useLauncherStore();
 const workflowStore = useWorkflowStore();
 
-const isUploading = ref(false);
 const isMaskPainterOpen = ref(false);
-const errorMessage = ref('');
+const { isUploading, errorMessage, showError, uploadBlob, uploadImageFile } =
+  useInputImageUpload();
 const modelPatches = ref<string[]>([]);
 const hasAnimaLLLite = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -199,28 +197,12 @@ function triggerFilePicker() {
 }
 
 async function uploadSource(file?: File) {
-  if (!file) return;
-  if (!isImageFile(file)) {
-    errorMessage.value = 'Please choose an image file.';
-    return;
-  }
-  isUploading.value = true;
-  errorMessage.value = '';
-  try {
-    const uploaded = await ComfyApi.uploadImage(
-      launcherStore.config.serverUrl,
-      file,
-      `koharu-${crypto.randomUUID()}${imageExtension(file)}`
-    );
-    workflowStore.imageInput.imageName = uploaded.name;
-    workflowStore.imageInput.maskName = '';
-    if (workflowStore.imageInput.mode === 'text2img') {
-      workflowStore.imageInput.mode = 'img2img';
-    }
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    isUploading.value = false;
+  const name = await uploadImageFile(file);
+  if (!name) return;
+  workflowStore.imageInput.imageName = name;
+  workflowStore.imageInput.maskName = '';
+  if (workflowStore.imageInput.mode === 'text2img') {
+    workflowStore.imageInput.mode = 'img2img';
   }
 }
 
@@ -230,9 +212,7 @@ const isDragging = useImageDropZone(
     files.length > 0
       ? uploadSource(files[0])
       : (errorMessage.value = 'Please drop an image file.'),
-  (error) => {
-    errorMessage.value = error instanceof Error ? error.message : String(error);
-  }
+  showError
 );
 
 function clearSourceImage() {
@@ -256,21 +236,10 @@ function clearMaskOnly() {
 }
 
 async function saveMask(blob: Blob) {
-  isUploading.value = true;
-  errorMessage.value = '';
-  try {
-    const uploaded = await ComfyApi.uploadImage(
-      launcherStore.config.serverUrl,
-      blob,
-      `koharu-mask-${crypto.randomUUID()}.png`
-    );
-    workflowStore.imageInput.maskName = uploaded.name;
-    isMaskPainterOpen.value = false;
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    isUploading.value = false;
-  }
+  const name = await uploadBlob(blob, `koharu-mask-${crypto.randomUUID()}.png`);
+  if (!name) return;
+  workflowStore.imageInput.maskName = name;
+  isMaskPainterOpen.value = false;
 }
 </script>
 
@@ -371,13 +340,14 @@ async function saveMask(blob: Blob) {
           @change="uploadSource(($event.target as HTMLInputElement).files?.[0])"
         />
 
-        <!-- Image Preview State -->
-        <div
-          v-if="imageUrl"
-          class="border-border bg-muted/20 relative flex h-96 flex-col items-center justify-center overflow-hidden rounded-xl border p-2"
-          :class="
-            isDragging && 'border-primary bg-primary/10 ring-primary/30 ring-2'
-          "
+        <ImageUploadArea
+          :has-image="Boolean(imageUrl)"
+          :uploading="isUploading"
+          :dragging="isDragging"
+          empty-label="Drop input image here or click to browse"
+          preview-class="h-96"
+          @browse="triggerFilePicker"
+          @clear="clearSourceImage"
         >
           <div
             v-if="maskUrl"
@@ -441,10 +411,7 @@ async function saveMask(blob: Blob) {
             </Badge>
           </div>
 
-          <!-- Action Overlay Buttons -->
-          <div
-            class="bg-background/80 absolute top-3 right-3 flex items-center gap-1.5 rounded-lg border p-1 shadow-sm backdrop-blur-xs"
-          >
+          <template #actions>
             <Button
               v-if="inpaintingEnabled"
               type="button"
@@ -459,73 +426,8 @@ async function saveMask(blob: Blob) {
                 workflowStore.imageInput.maskName ? 'Edit Mask' : 'Paint Mask'
               }}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              class="h-7 px-2 text-xs"
-              title="Replace Image"
-              @click="triggerFilePicker"
-            >
-              <Upload class="mr-1 h-3.5 w-3.5" />
-              Replace
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              class="hover:text-destructive hover:bg-destructive/10 h-7 px-2 text-xs"
-              title="Remove Image"
-              @click="clearSourceImage"
-            >
-              <Trash2 class="h-3.5 w-3.5" />
-            </Button>
-          </div>
-
-          <!-- Loading Overlay -->
-          <div
-            v-if="isUploading"
-            class="bg-background/80 absolute inset-0 flex flex-col items-center justify-center gap-2 backdrop-blur-xs"
-          >
-            <Loader2 class="text-primary h-6 w-6 animate-spin" />
-            <span class="text-xs font-medium">Uploading image...</span>
-          </div>
-        </div>
-
-        <!-- Empty Dropzone State -->
-        <div
-          v-else
-          class="border-border hover:border-primary/60 hover:bg-muted/30 bg-muted/10 relative flex h-96 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center transition-all"
-          :class="
-            isDragging && 'border-primary bg-primary/10 ring-primary/30 ring-2'
-          "
-          @click="triggerFilePicker"
-        >
-          <div
-            v-if="isUploading"
-            class="flex flex-col items-center justify-center gap-2"
-          >
-            <Loader2 class="text-primary h-8 w-8 animate-spin" />
-            <span class="text-muted-foreground text-xs font-medium">
-              Uploading image...
-            </span>
-          </div>
-          <div v-else class="flex flex-col items-center justify-center gap-2.5">
-            <div
-              class="bg-muted text-muted-foreground flex h-10 w-10 items-center justify-center rounded-full"
-            >
-              <ImagePlus class="h-5 w-5" />
-            </div>
-            <div class="flex flex-col gap-0.5">
-              <span class="text-xs font-semibold">
-                Drop input image here or click to browse
-              </span>
-              <span class="text-muted-foreground text-xs">
-                Supports PNG, JPEG, and WebP
-              </span>
-            </div>
-          </div>
-        </div>
+          </template>
+        </ImageUploadArea>
       </div>
 
       <MossEditSettings v-if="editEnabled" />
