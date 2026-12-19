@@ -266,7 +266,9 @@ describe('getLanguageModel for OpenAI compatible endpoints', () => {
     await send('http://localhost:1234/v1/models', {
       headers: { Authorization: 'Bearer key' }
     });
-    const headers = new Headers(providers.tauriFetch.mock.lastCall?.[1]?.headers);
+    const headers = new Headers(
+      providers.tauriFetch.mock.lastCall?.[1]?.headers
+    );
 
     expect(headers.get('Origin')).toBe('');
     expect(headers.get('Authorization')).toBe('Bearer key');

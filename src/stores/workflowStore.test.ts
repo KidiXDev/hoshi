@@ -186,7 +186,9 @@ describe('useWorkflowStore profiles', () => {
 
     const history = normalizeWorkflowState({
       positivePrompt: 'from history',
-      loras: [{ id: 'a', name: 'style.safetensors', strength: 1, enabled: true }]
+      loras: [
+        { id: 'a', name: 'style.safetensors', strength: 1, enabled: true }
+      ]
     });
     history.sampler = { ...history.sampler, steps: 40, seed: 123 };
 

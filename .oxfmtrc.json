@@ -14,7 +14,7 @@
     "src-tauri/gen",
     "bun.lock",
     "*.lock",
-    "components.d.ts",
+    "src-tauri/src/character_data/*.jsonc",
     ".agents",
     ".claude",
     "*.toml"
