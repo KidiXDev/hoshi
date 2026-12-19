@@ -182,52 +182,13 @@ export function topModels(models: string[], limit: number): RankedCount[] {
   return foldRankedTail(ranked, limit);
 }
 
-export function modelStorageBreakdown(
-  items: { model: string; fileSize: number }[],
-  limit: number
+function rankBySize<T extends { fileSize: number }>(
+  items: T[],
+  bucketName: (item: T) => string
 ): RankedCount[] {
   const buckets = new Map<string, { count: number; bytes: number }>();
   for (const item of items) {
-    const name = item.model ? modelDisplayName(item.model) : 'Unknown model';
-    const current = buckets.get(name) ?? { count: 0, bytes: 0 };
-    current.count += 1;
-    current.bytes += item.fileSize;
-    buckets.set(name, current);
-  }
-  const ranked = [...buckets]
-    .map(([name, { count, bytes }]) => ({ name, count, bytes }))
-    .sort(
-      (left, right) => right.count - left.count || right.bytes - left.bytes
-    );
-  return foldRankedTail(ranked, limit);
-}
-
-export function subfolderBreakdown(
-  items: { subfolder: string; fileSize: number }[],
-  limit: number
-): RankedCount[] {
-  const buckets = new Map<string, { count: number; bytes: number }>();
-  for (const item of items) {
-    const name = item.subfolder.trim() || 'Root output';
-    const current = buckets.get(name) ?? { count: 0, bytes: 0 };
-    current.count += 1;
-    current.bytes += item.fileSize;
-    buckets.set(name, current);
-  }
-  const ranked = [...buckets]
-    .map(([name, { count, bytes }]) => ({ name, count, bytes }))
-    .sort(
-      (left, right) => right.count - left.count || right.bytes - left.bytes
-    );
-  return foldRankedTail(ranked, limit);
-}
-
-export function extensionBreakdown(
-  items: { extension: string; fileSize: number }[]
-): RankedCount[] {
-  const buckets = new Map<string, { count: number; bytes: number }>();
-  for (const item of items) {
-    const name = (item.extension.trim() || 'unknown').toUpperCase();
+    const name = bucketName(item);
     const current = buckets.get(name) ?? { count: 0, bytes: 0 };
     current.count += 1;
     current.bytes += item.fileSize;
@@ -240,7 +201,37 @@ export function extensionBreakdown(
     );
 }
 
-export function normalizePromptTag(raw: string) {
+export function modelStorageBreakdown(
+  items: { model: string; fileSize: number }[],
+  limit: number
+): RankedCount[] {
+  return foldRankedTail(
+    rankBySize(items, (item) =>
+      item.model ? modelDisplayName(item.model) : 'Unknown model'
+    ),
+    limit
+  );
+}
+
+export function subfolderBreakdown(
+  items: { subfolder: string; fileSize: number }[],
+  limit: number
+): RankedCount[] {
+  return foldRankedTail(
+    rankBySize(items, (item) => item.subfolder.trim() || 'Root output'),
+    limit
+  );
+}
+
+export function extensionBreakdown(
+  items: { extension: string; fileSize: number }[]
+): RankedCount[] {
+  return rankBySize(items, (item) =>
+    (item.extension.trim() || 'unknown').toUpperCase()
+  );
+}
+
+function normalizePromptTag(raw: string) {
   return raw
     .replaceAll(/^[({[\s]+|[)}\]\s]+$/gu, '')
     .replace(/:[+-]?\d+(?:\.\d+)?$/u, '')
