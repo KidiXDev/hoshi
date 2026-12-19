@@ -32,22 +32,7 @@ export class ComfyWsClient {
     this.serverUrl = serverUrl;
     this.clientId = clientId;
     this.shouldReconnect = true;
-
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-
-    if (this.ws) {
-      this.ws.onopen = null;
-      this.ws.onclose = null;
-      this.ws.onerror = null;
-      this.ws.onmessage = null;
-      try {
-        this.ws.close();
-      } catch {}
-      this.ws = null;
-    }
+    this.closeSocket();
 
     const clean = serverUrl.trim().replace(/^http/u, 'ws').replace(/\/+$/u, '');
     const wsUrl = `${clean}/ws?clientId=${encodeURIComponent(clientId)}`;
@@ -118,6 +103,10 @@ export class ComfyWsClient {
 
   public disconnect() {
     this.shouldReconnect = false;
+    this.closeSocket();
+  }
+
+  private closeSocket() {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
