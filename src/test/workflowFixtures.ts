@@ -266,7 +266,7 @@ export function connections(graph: Graph) {
     );
 }
 
-export const LAYOUT_BOXES: LayoutBox[] = [
+const LAYOUT_BOXES: LayoutBox[] = [
   {
     id: 'title',
     kind: 'text',

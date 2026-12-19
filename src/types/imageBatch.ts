@@ -1,9 +1,4 @@
-export type ImageBatchStatus =
-  | 'ready'
-  | 'uploading'
-  | 'queued'
-  | 'done'
-  | 'error';
+type ImageBatchStatus = 'ready' | 'uploading' | 'queued' | 'done' | 'error';
 
 export interface ImageBatchItem {
   id: string;

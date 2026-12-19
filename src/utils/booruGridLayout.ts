@@ -54,7 +54,7 @@ export function resolveColumnCount(
   return base;
 }
 
-export function computeMasonryLayout(
+function computeMasonryLayout(
   items: SizablePost[],
   containerWidth: number,
   columns: number,
@@ -100,7 +100,7 @@ export function computeMasonryLayout(
   };
 }
 
-export function computeJustifiedLayout(
+function computeJustifiedLayout(
   items: SizablePost[],
   containerWidth: number,
   targetRowHeight: number,

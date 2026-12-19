@@ -8,7 +8,7 @@ import {
 } from '../services/modelManager';
 import { useSyncModelMutation } from './useModelManagerQueries';
 
-export type ModelSyncStage =
+type ModelSyncStage =
   | 'idle'
   | 'hashing'
   | 'lookup'

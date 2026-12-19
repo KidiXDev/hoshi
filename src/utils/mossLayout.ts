@@ -8,7 +8,7 @@ import type {
 
 type Bbox = [number, number, number, number];
 
-export interface MossLayoutItem {
+interface MossLayoutItem {
   label: LayoutBoxKind;
   caption: string;
   text?: string;
@@ -17,7 +17,7 @@ export interface MossLayoutItem {
   bbox: Bbox;
 }
 
-export interface MossLayoutSummary extends LayoutSummaryExtras {
+interface MossLayoutSummary extends LayoutSummaryExtras {
   caption: string;
 }
 
@@ -244,7 +244,7 @@ export function layoutCanvasSize({
       };
 }
 
-export function boxEdges(box: LayoutBox, width: number, height: number): Bbox {
+function boxEdges(box: LayoutBox, width: number, height: number): Bbox {
   return [
     Math.floor(roundEdge(box.x * width)),
     Math.floor(roundEdge(box.y * height)),

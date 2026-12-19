@@ -165,7 +165,7 @@ export interface FaceDetailerSettings {
  * prompts on queued/history states so "reuse settings" restores the template.
  * Absent when the prompts contained no dynamic groups.
  */
-export interface PromptTemplates {
+interface PromptTemplates {
   positivePrompt: string;
   negativePrompt: string;
   faceDetailerPositivePrompt: string;

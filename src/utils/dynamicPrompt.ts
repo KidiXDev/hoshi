@@ -108,7 +108,7 @@ function isJsonObject(text: string): boolean {
   }
 }
 
-export function parseDynamicPrompt(text: string): PromptNode[] {
+function parseDynamicPrompt(text: string): PromptNode[] {
   if (isJsonObject(text)) return [{ type: 'text', value: text }];
   return parseSequence(text, 0, false).nodes;
 }
@@ -198,7 +198,7 @@ const WILDCARD_TOKEN = /__([A-Za-z0-9_./\\-]+?)__/u;
 const WILDCARD_TOKENS = new RegExp(WILDCARD_TOKEN.source, 'gu');
 const MAX_WILDCARD_DEPTH = 10;
 
-export function wildcardKey(name: string): string {
+function wildcardKey(name: string): string {
   return name.trim().replaceAll('\\', '/').toLowerCase();
 }
 

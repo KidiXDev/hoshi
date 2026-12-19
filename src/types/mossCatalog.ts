@@ -44,7 +44,7 @@ export interface MossCatalogPage {
   results: MossCatalogEntry[];
 }
 
-export interface MossCatalogFacetValue {
+interface MossCatalogFacetValue {
   value: string;
   label: string;
   count: number;

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export interface GpuSpecs {
+interface GpuSpecs {
   name: string;
   vendor: string;
   dedicatedMemory: number;
@@ -8,7 +8,7 @@ export interface GpuSpecs {
   driverVersion: string | null;
 }
 
-export interface DiskSpecs {
+interface DiskSpecs {
   name: string;
   mountPoint: string;
   fileSystem: string;

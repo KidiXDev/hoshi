@@ -77,8 +77,4 @@ export type SaveLibraryItemPayload<T = unknown> = Omit<
 
 export type LibraryListEntry<T = unknown> = LibraryItem<T>;
 
-// Convenience aliases that keep backward-compatibility with old preset types
-
-export type PromptLibraryItem = LibraryItem<PromptData>;
-export type LoraLibraryItem = LibraryItem<LoraData>;
 export type CharacterLibraryItem = LibraryItem<CharacterData>;

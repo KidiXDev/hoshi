@@ -1,7 +1,7 @@
 import type { ChatMessagePart, ChatSession, ChatMessage } from '@/types/ai';
 import { mentionReference } from './aiMentions';
 
-export const IMAGE_HISTORY_TURNS = 3;
+const IMAGE_HISTORY_TURNS = 3;
 
 type ModelPart =
   | { type: 'text'; text: string }

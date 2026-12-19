@@ -1,7 +1,7 @@
 import type { FormattedSpan, LogLevel } from '../utils/logFormatter';
 import type { WorkflowProfile } from './workflow';
 
-export type PromptAutocompleteSource = 'tag' | 'word';
+type PromptAutocompleteSource = 'tag' | 'word';
 
 export type ProcessStatus =
   | 'stopped'
@@ -28,7 +28,7 @@ export interface LauncherConfig {
   promptEditorMode: boolean;
 }
 
-export interface ComfyCommit {
+interface ComfyCommit {
   id: string;
   summary: string;
   author: string;

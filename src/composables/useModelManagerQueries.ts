@@ -145,10 +145,7 @@ function removeIndexedModel(id: string) {
   queryClient.removeQueries({ queryKey: queryKeys.models.metadata(id) });
 }
 
-export async function rescanLocalModelIndex(
-  workingDir: string,
-  args: string[]
-) {
+async function rescanLocalModelIndex(workingDir: string, args: string[]) {
   const index = await rescanModels(workingDir, args);
   queryClient.setQueryData(queryKeys.models.index(workingDir), index);
   void queryClient.invalidateQueries({ queryKey: ['models', 'byName'] });

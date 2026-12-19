@@ -20,17 +20,17 @@ export interface TimeOfDayBucket {
   count: number;
 }
 
-export const ACTIVITY_THRESHOLDS = [1, 11, 31, 71] as const;
+const ACTIVITY_THRESHOLDS = [1, 11, 31, 71] as const;
 
 export function activityLevel(count: number) {
   return ACTIVITY_THRESHOLDS.filter((threshold) => count >= threshold).length;
 }
 
-export function startOfDay(date: Date) {
+function startOfDay(date: Date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-export function addDays(date: Date, days: number) {
+function addDays(date: Date, days: number) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 }
 

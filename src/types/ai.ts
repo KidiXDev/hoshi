@@ -29,7 +29,7 @@ export interface AiProfile {
 
 export type AiTask = 'title' | 'enhancer';
 
-export interface AiTaskOverride {
+interface AiTaskOverride {
   profileId: string;
   model: string;
 }
@@ -47,14 +47,14 @@ export interface AiConfig {
   autoApply: boolean;
 }
 
-export interface OpenRouterModelArchitecture {
+interface OpenRouterModelArchitecture {
   modality?: string;
   input_modalities?: string[];
   output_modalities?: string[];
   tokenizer?: string;
 }
 
-export interface OpenRouterModelPricing {
+interface OpenRouterModelPricing {
   prompt?: string;
   completion?: string;
   image?: string;
@@ -113,7 +113,7 @@ export interface ChatMessageMention {
   imageUnavailable?: boolean;
 }
 
-export type AgentStep =
+type AgentStep =
   | 'thinking'
   | 'inspecting'
   | 'searching'

@@ -2,12 +2,9 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { LibraryService } from '../services/libraryService';
 import type {
-  CharacterData,
   LibraryCategory,
   LibraryItem,
   LibraryListEntry,
-  LoraData,
-  PromptData,
   SaveLibraryItemPayload
 } from '../types/library';
 
@@ -122,11 +119,4 @@ export const useLibraryStore = defineStore('library', () => {
   };
 });
 
-export type {
-  CharacterData,
-  LibraryCategory,
-  LibraryItem,
-  LibraryListEntry,
-  LoraData,
-  PromptData
-};
+export type { LibraryCategory, LibraryItem, LibraryListEntry };

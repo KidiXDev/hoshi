@@ -1,4 +1,4 @@
-export const DIMENSION_MULTIPLE = 16;
+const DIMENSION_MULTIPLE = 16;
 
 export const MOSS_MEGAPIXELS = [1, 1.5, 2] as const;
 

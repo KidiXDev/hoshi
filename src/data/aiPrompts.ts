@@ -279,7 +279,7 @@ export interface EnhancePreset {
   instruction: string;
 }
 
-export const POSITIVE_ENHANCE_PRESETS: EnhancePreset[] = [
+const POSITIVE_ENHANCE_PRESETS: EnhancePreset[] = [
   {
     id: 'refine',
     label: 'Refine Prompt',
@@ -324,7 +324,7 @@ export const POSITIVE_ENHANCE_PRESETS: EnhancePreset[] = [
   }
 ];
 
-export const NEGATIVE_ENHANCE_PRESETS: EnhancePreset[] = [
+const NEGATIVE_ENHANCE_PRESETS: EnhancePreset[] = [
   {
     id: 'anima_standard',
     label: 'Anima Recommended Standard',

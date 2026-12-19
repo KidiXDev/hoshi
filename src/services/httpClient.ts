@@ -9,7 +9,7 @@ export interface RequestProgressCallback {
   (progressEvent: { loaded: number; total?: number; progress?: number }): void;
 }
 
-export function formatAxiosErrorMessage(error: unknown): string {
+function formatAxiosErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const axiosError = error as AxiosError<{
       message?: string;
@@ -36,7 +36,7 @@ export function formatAxiosErrorMessage(error: unknown): string {
   return String(error);
 }
 
-export const httpClient: AxiosInstance = axios.create({
+const httpClient: AxiosInstance = axios.create({
   timeout: 30000,
   headers: {
     'Content-Type': 'application/json'
