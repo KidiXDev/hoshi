@@ -6,16 +6,15 @@ import {
   Info,
   PanelRightClose,
   PanelRightOpen,
-  RotateCcw,
-  X,
-  ZoomIn,
-  ZoomOut
+  X
 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import PositivePromptSection from '@/components/common/PositivePromptSection.vue';
+import ZoomControls from '@/components/common/ZoomControls.vue';
 import { useGenerationDataPanel } from '@/composables/useGenerationDataPanel';
 import { useOverlayLayer } from '@/composables/useOverlayLayer';
+import { usePanZoom } from '@/composables/usePanZoom';
 import type { WorkflowState } from '@/types/workflow';
 
 interface Props {
@@ -63,21 +62,20 @@ const enabledLoras = computed(() =>
   (props.workflowState?.loras ?? []).filter((lora) => lora.enabled)
 );
 
-const zoom = ref(1);
-const panX = ref(0);
-const panY = ref(0);
-const isPanning = ref(false);
-let startDragX = 0;
-let startDragY = 0;
-let startPanX = 0;
-let startPanY = 0;
-let hasDragged = false;
-
-function resetPanAndZoom() {
-  zoom.value = 1;
-  panX.value = 0;
-  panY.value = 0;
-}
+const {
+  zoom,
+  isPanning,
+  isTransformed,
+  transformStyle,
+  reset: resetPanAndZoom,
+  zoomIn,
+  zoomOut,
+  zoomByWheel,
+  toggleZoom,
+  handleZoomKey,
+  startPan,
+  consumeDrag
+} = usePanZoom();
 
 function handleClose() {
   emit('update:open', false);
@@ -85,58 +83,11 @@ function handleClose() {
   resetPanAndZoom();
 }
 
-function handlePointerDown(event: PointerEvent) {
-  if (event.button !== 0) return;
-  isPanning.value = true;
-  hasDragged = false;
-  startDragX = event.clientX;
-  startDragY = event.clientY;
-  startPanX = panX.value;
-  startPanY = panY.value;
-
-  const onPointerMove = (e: PointerEvent) => {
-    if (!isPanning.value) return;
-    const dx = e.clientX - startDragX;
-    const dy = e.clientY - startDragY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-      hasDragged = true;
-    }
-    panX.value = startPanX + dx;
-    panY.value = startPanY + dy;
-  };
-
-  const onPointerUp = () => {
-    isPanning.value = false;
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-  };
-
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-}
-
 function handleBackdropClick(event: MouseEvent) {
-  if (hasDragged) {
-    hasDragged = false;
-    return;
-  }
+  if (consumeDrag()) return;
   if (event.target === event.currentTarget) {
     handleClose();
   }
-}
-
-function handleZoom(event: WheelEvent) {
-  event.preventDefault();
-  event.stopPropagation();
-  const newZoom = Math.min(
-    5,
-    Math.max(1, Number((zoom.value - event.deltaY * 0.002).toFixed(2)))
-  );
-  if (newZoom === 1) {
-    panX.value = 0;
-    panY.value = 0;
-  }
-  zoom.value = newZoom;
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -145,16 +96,8 @@ function handleKeydown(event: KeyboardEvent) {
     handleClose();
   } else if ((event.key === 'i' || event.key === 'I') && hasInspector()) {
     showInspector.value = !showInspector.value;
-  } else if (event.key === '+' || event.key === '=') {
-    zoom.value = Math.min(5, Number((zoom.value + 0.25).toFixed(2)));
-  } else if (event.key === '-') {
-    zoom.value = Math.max(1, Number((zoom.value - 0.25).toFixed(2)));
-    if (zoom.value === 1) {
-      panX.value = 0;
-      panY.value = 0;
-    }
-  } else if (event.key === '0') {
-    resetPanAndZoom();
+  } else {
+    handleZoomKey(event);
   }
 }
 
@@ -194,7 +137,7 @@ onUnmounted(() => {
         <section
           class="relative flex min-w-0 flex-1 items-center justify-center overflow-hidden"
           @click="handleBackdropClick"
-          @wheel.prevent.stop="handleZoom"
+          @wheel.prevent.stop="zoomByWheel"
         >
           <!-- Top Floating Header Overlay -->
           <div
@@ -228,48 +171,13 @@ onUnmounted(() => {
                 <PanelRightOpen v-else class="h-4 w-4" />
               </Button>
 
-              <span
-                class="rounded-md border border-white/10 bg-black/50 px-2 py-1 font-mono text-xs text-white/80 backdrop-blur-md"
-              >
-                {{ Math.round(zoom * 100) }}%
-              </span>
-
-              <Button
-                size="iconSm"
-                variant="ghost"
-                class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-                title="Zoom Out (-)"
-                @click="
-                  zoom = Math.max(1, Number((zoom - 0.25).toFixed(2)));
-                  if (zoom === 1) {
-                    panX = 0;
-                    panY = 0;
-                  }
-                "
-              >
-                <ZoomOut class="h-4 w-4" />
-              </Button>
-
-              <Button
-                size="iconSm"
-                variant="ghost"
-                class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-                title="Zoom In (+)"
-                @click="zoom = Math.min(5, Number((zoom + 0.25).toFixed(2)))"
-              >
-                <ZoomIn class="h-4 w-4" />
-              </Button>
-
-              <Button
-                v-if="zoom !== 1 || panX !== 0 || panY !== 0"
-                size="iconSm"
-                variant="ghost"
-                class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-                title="Reset Zoom & Pan (0)"
-                @click="resetPanAndZoom"
-              >
-                <RotateCcw class="h-3.5 w-3.5" />
-              </Button>
+              <ZoomControls
+                :zoom="zoom"
+                :transformed="isTransformed"
+                @zoom-in="zoomIn"
+                @zoom-out="zoomOut"
+                @reset="resetPanAndZoom"
+              />
 
               <Button
                 size="iconSm"
@@ -293,12 +201,10 @@ onUnmounted(() => {
             loop
             playsinline
             class="max-h-[90vh] max-w-[90vw] rounded-lg shadow-2xl transition-transform duration-100 ease-out"
-            :style="{
-              transform: `translate3d(${panX}px, ${panY}px, 0px) scale(${zoom})`
-            }"
+            :style="{ transform: transformStyle }"
             @click.stop
-            @wheel.prevent.stop="handleZoom"
-            @dblclick.stop="zoom === 1 ? (zoom = 2) : resetPanAndZoom()"
+            @wheel.prevent.stop="zoomByWheel"
+            @dblclick.stop="toggleZoom"
           />
           <img
             v-else
@@ -311,12 +217,10 @@ onUnmounted(() => {
                 ? 'cursor-grabbing duration-0'
                 : 'cursor-grab transition-transform duration-100 ease-out'
             ]"
-            :style="{
-              transform: `translate3d(${panX}px, ${panY}px, 0px) scale(${zoom})`
-            }"
-            @pointerdown.stop="handlePointerDown"
-            @wheel.prevent.stop="handleZoom"
-            @dblclick.stop="zoom === 1 ? (zoom = 2) : resetPanAndZoom()"
+            :style="{ transform: transformStyle }"
+            @pointerdown.stop="startPan"
+            @wheel.prevent.stop="zoomByWheel"
+            @dblclick.stop="toggleZoom"
           />
 
           <div

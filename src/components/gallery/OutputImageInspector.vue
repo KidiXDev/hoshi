@@ -23,14 +23,11 @@ import {
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
-  RotateCcw,
   Scaling,
   ScanFace,
   Sparkles,
   WandSparkles,
-  X,
-  ZoomIn,
-  ZoomOut
+  X
 } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -66,11 +63,12 @@ import { useLauncherStore } from '@/stores/launcherStore';
 import { useWorkflowStore } from '@/stores/workflowStore';
 import { toRef } from 'vue';
 import { useOverlayLayer } from '@/composables/useOverlayLayer';
+import { usePanZoom } from '@/composables/usePanZoom';
+import ZoomControls from '@/components/common/ZoomControls.vue';
 
 const props = defineProps<{ images: OutputImage[] }>();
 const filteredImages = toRef(props, 'images');
 const launcherStore = useLauncherStore();
-let stopPanning = () => {};
 const router = useRouter();
 const workflowStore = useWorkflowStore();
 const selectedImage = ref<OutputImage>();
@@ -91,7 +89,6 @@ const metadata = ref<OutputImageMetadata>();
 const metadataLoading = ref(false);
 const showRaw = ref(false);
 const showInspector = useGenerationDataPanel();
-const zoom = ref(1);
 const copiedState = ref<{
   prompt?: boolean;
   negPrompt?: boolean;
@@ -106,60 +103,24 @@ const selectedIndex = computed(() =>
       )
     : -1
 );
-const panX = ref(0);
-const panY = ref(0);
-const isPanning = ref(false);
-let startDragX = 0;
-let startDragY = 0;
-let startPanX = 0;
-let startPanY = 0;
-let hasDragged = false;
-function resetPanAndZoom() {
-  zoom.value = 1;
-  panX.value = 0;
-  panY.value = 0;
-}
-const transformStyle = computed(
-  () =>
-    `translate3d(${panX.value}px, ${panY.value}px, 0px) scale(${zoom.value})`
-);
+const {
+  zoom,
+  isPanning,
+  isTransformed,
+  transformStyle,
+  reset: resetPanAndZoom,
+  zoomIn,
+  zoomOut,
+  zoomByWheel,
+  toggleZoom,
+  handleZoomKey,
+  startPan,
+  stopPan,
+  consumeDrag
+} = usePanZoom();
 watch(compareMode, resetPanAndZoom);
-function handlePointerDown(event: PointerEvent) {
-  if (event.button !== 0) return;
-  stopPanning();
-  isPanning.value = true;
-  hasDragged = false;
-  startDragX = event.clientX;
-  startDragY = event.clientY;
-  startPanX = panX.value;
-  startPanY = panY.value;
-
-  const onPointerMove = (e: PointerEvent) => {
-    if (!isPanning.value) return;
-    const dx = e.clientX - startDragX;
-    const dy = e.clientY - startDragY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-      hasDragged = true;
-    }
-    panX.value = startPanX + dx;
-    panY.value = startPanY + dy;
-  };
-
-  const onPointerUp = () => {
-    isPanning.value = false;
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-  };
-
-  stopPanning = onPointerUp;
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-}
 function handleBackdropClick(event: MouseEvent) {
-  if (hasDragged) {
-    hasDragged = false;
-    return;
-  }
+  if (consumeDrag()) return;
   if (event.target === event.currentTarget) {
     selectedImage.value = undefined;
   }
@@ -231,29 +192,9 @@ function handleKeydown(event: KeyboardEvent) {
   else if (event.key === 'ArrowRight') navigateViewer(1);
   else if (event.key === 'i' || event.key === 'I') {
     showInspector.value = !showInspector.value;
-  } else if (zoomEnabled.value && (event.key === '+' || event.key === '=')) {
-    zoom.value = Math.min(5, Number((zoom.value + 0.25).toFixed(2)));
-  } else if (zoomEnabled.value && event.key === '-') {
-    zoom.value = Math.max(1, Number((zoom.value - 0.25).toFixed(2)));
-    if (zoom.value === 1) {
-      panX.value = 0;
-      panY.value = 0;
-    }
-  } else if (zoomEnabled.value && event.key === '0') {
-    resetPanAndZoom();
+  } else if (zoomEnabled.value) {
+    handleZoomKey(event);
   }
-}
-function handleZoom(event: WheelEvent) {
-  event.preventDefault();
-  const newZoom = Math.min(
-    5,
-    Math.max(1, Number((zoom.value - event.deltaY * 0.002).toFixed(2)))
-  );
-  if (newZoom === 1) {
-    panX.value = 0;
-    panY.value = 0;
-  }
-  zoom.value = newZoom;
 }
 async function copyWithFeedback(
   type: 'prompt' | 'negPrompt' | 'seed' | 'workflow',
@@ -326,7 +267,7 @@ onMounted(() => window.addEventListener('keydown', handleKeydown));
 onActivated(() => window.addEventListener('keydown', handleKeydown));
 function cleanup() {
   window.removeEventListener('keydown', handleKeydown);
-  stopPanning();
+  stopPan();
 }
 onDeactivated(() => {
   cleanup();
@@ -447,46 +388,13 @@ defineExpose({ open: openImage, openCompare });
               </template>
               <!-- Zoom / pan is single-image only; compare fits both to the stage -->
               <template v-if="zoomEnabled">
-                <Badge
-                  variant="secondary"
-                  class="border-white/10 bg-black/50 font-mono text-xs text-white/80 backdrop-blur-md"
-                >
-                  Zoom: {{ Math.round(zoom * 100) }}%
-                </Badge>
-                <Button
-                  size="iconSm"
-                  variant="ghost"
-                  class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-                  title="Zoom Out (-)"
-                  @click="
-                    zoom = Math.max(1, Number((zoom - 0.25).toFixed(2)));
-                    if (zoom === 1) {
-                      panX = 0;
-                      panY = 0;
-                    }
-                  "
-                >
-                  <ZoomOut class="h-4 w-4" />
-                </Button>
-                <Button
-                  size="iconSm"
-                  variant="ghost"
-                  class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-                  title="Zoom In (+)"
-                  @click="zoom = Math.min(5, Number((zoom + 0.25).toFixed(2)))"
-                >
-                  <ZoomIn class="h-4 w-4" />
-                </Button>
-                <Button
-                  v-if="zoom !== 1 || panX !== 0 || panY !== 0"
-                  size="iconSm"
-                  variant="ghost"
-                  class="h-8 w-8 text-white/80 hover:bg-white/10 hover:text-white"
-                  title="Reset Zoom & Pan (0)"
-                  @click="resetPanAndZoom"
-                >
-                  <RotateCcw class="h-3.5 w-3.5" />
-                </Button>
+                <ZoomControls
+                  :zoom="zoom"
+                  :transformed="isTransformed"
+                  @zoom-in="zoomIn"
+                  @zoom-out="zoomOut"
+                  @reset="resetPanAndZoom"
+                />
 
                 <Separator orientation="vertical" class="h-4 bg-white/20" />
               </template>
@@ -577,7 +485,7 @@ defineExpose({ open: openImage, openCompare });
           <!-- Main Interactive Image Area -->
           <div
             class="relative flex flex-1 items-center justify-center overflow-hidden p-6"
-            @wheel="zoomEnabled && handleZoom($event)"
+            @wheel="zoomEnabled && zoomByWheel($event)"
             @click="handleBackdropClick"
           >
             <!-- Previous Button -->
@@ -605,10 +513,8 @@ defineExpose({ open: openImage, openCompare });
                   : ''
               "
               @click.stop
-              @pointerdown.stop="zoomEnabled && handlePointerDown($event)"
-              @dblclick.stop="
-                zoomEnabled && (zoom === 1 ? (zoom = 2) : resetPanAndZoom())
-              "
+              @pointerdown.stop="zoomEnabled && startPan($event)"
+              @dblclick.stop="zoomEnabled && toggleZoom()"
             >
               <ImageComparison
                 v-model:position="splitPosition"
@@ -644,11 +550,9 @@ defineExpose({ open: openImage, openCompare });
                   ? 'cursor-grabbing duration-0'
                   : 'cursor-grab transition-transform duration-100 ease-out'
               ]"
-              :style="{
-                transform: `translate3d(${panX}px, ${panY}px, 0px) scale(${zoom})`
-              }"
-              @pointerdown.stop="handlePointerDown"
-              @dblclick.stop="zoom === 1 ? (zoom = 2) : resetPanAndZoom()"
+              :style="{ transform: transformStyle }"
+              @pointerdown.stop="startPan"
+              @dblclick.stop="toggleZoom"
             />
 
             <!-- Next Button -->
