@@ -1,17 +1,11 @@
 <script setup lang="ts">
 import { Plus, X } from '@lucide/vue';
-import { nextTick, ref, watch } from 'vue';
+import { ref } from 'vue';
 import { useDraggable } from 'vue-draggable-plus';
 import { Button } from '@/components/ui/button';
 import PromptSuggestionOptions from '@/components/prompt/PromptSuggestionOptions.vue';
 import { usePromptChips } from '@/composables/usePromptChips';
-import {
-  getPromptTokenRange,
-  replacePromptToken,
-  type PromptTokenRange
-} from '@/services/promptAutocomplete';
-import { searchTags, type AutocompleteItem } from '@/services/tagAutocomplete';
-import { useLauncherStore } from '@/stores/launcherStore';
+import { useTagSuggestions } from '@/composables/useTagSuggestions';
 
 const props = defineProps<{ negative?: boolean }>();
 const prompt = defineModel<string>({ required: true });
@@ -26,135 +20,19 @@ useDraggable(chipList, chips, {
   onEnd: sync
 });
 
-const launcherStore = useLauncherStore();
 const tagInput = ref<HTMLInputElement | null>(null);
-const suggestionList = ref<HTMLElement | null>(null);
-const suggestions = ref<AutocompleteItem[]>([]);
-const activeIndex = ref(0);
-const dropdownStyle = ref<Record<string, string>>({});
-let activeRange: PromptTokenRange | null = null;
-let searchTimer: ReturnType<typeof setTimeout> | undefined;
-let searchController: AbortController | undefined;
-
-function closeSuggestionsAfterBlur() {
-  setTimeout(closeSuggestions, 150);
-}
-
-function closeSuggestions() {
-  clearTimeout(searchTimer);
-  searchController?.abort();
-  suggestions.value = [];
-}
-
-// Fixed-position dropdown anchored at the caret (container is overflow:auto, so it can't live inside it)
-function updateDropdownPosition(input: HTMLInputElement) {
-  const rect = input.getBoundingClientRect();
-  const style = window.getComputedStyle(input);
-  const ctx = document.createElement('canvas').getContext('2d');
-  let caretX = 0;
-  if (ctx) {
-    ctx.font = style.font;
-    caretX =
-      ctx.measureText(input.value.slice(0, input.selectionStart ?? 0)).width -
-      input.scrollLeft;
-  }
-  const width = Math.min(320, window.innerWidth - 16);
-  const left = Math.max(
-    8,
-    Math.min(
-      rect.left +
-        input.clientLeft +
-        (Number(style.paddingLeft.replace('px', '')) || 0) +
-        caretX,
-      window.innerWidth - width - 8
-    )
-  );
-  // matches max-h-56
-  const maxHeight = 224;
-  const below = rect.bottom + 4;
-  const top =
-    below + maxHeight <= window.innerHeight
-      ? below
-      : Math.max(8, rect.top - 4 - maxHeight);
-  dropdownStyle.value = {
-    top: `${top}px`,
-    left: `${left}px`,
-    width: `${width}px`
-  };
-}
-
-function scheduleSuggestions() {
-  clearTimeout(searchTimer);
-  searchController?.abort();
-  const input = tagInput.value;
-  if (!input || !launcherStore.config.autocompleteEnabled) {
-    return closeSuggestions();
-  }
-  const range = getPromptTokenRange(input.value, input.selectionStart ?? 0);
-  if (!range) return closeSuggestions();
-  activeRange = range;
-  updateDropdownPosition(input);
-  searchTimer = setTimeout(async () => {
-    const controller = new AbortController();
-    searchController = controller;
-    try {
-      const items = await searchTags(
-        range.query,
-        launcherStore.config.autocompleteLimit,
-        range.mode,
-        launcherStore.config.autocompleteAlgorithm
-      );
-      if (controller.signal.aborted) return;
-      suggestions.value = items;
-      activeIndex.value = 0;
-    } catch {
-      // aborted or network failure — leave the list closed
-    }
-  }, 140);
-}
-
-function selectSuggestion(item: AutocompleteItem) {
-  if (!activeRange) return;
-  const result = replacePromptToken(
-    newTag.value,
-    activeRange,
-    item.insert_text,
-    launcherStore.config
-  );
-  newTag.value = result.text;
-  closeSuggestions();
-  tagInput.value?.focus();
-}
-
-watch(activeIndex, () => {
-  void nextTick(() => {
-    suggestionList.value
-      ?.querySelector<HTMLElement>(`[data-index="${activeIndex.value}"]`)
-      ?.scrollIntoView({ block: 'nearest' });
-  });
-});
+const {
+  suggestions,
+  activeIndex,
+  dropdownStyle,
+  scheduleSuggestions,
+  closeSuggestionsAfterBlur,
+  selectSuggestion,
+  handleSuggestionKeydown
+} = useTagSuggestions(newTag, () => tagInput.value);
 
 function handleKeydown(event: KeyboardEvent) {
-  const count = suggestions.value.length;
-  if (count > 0) {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      activeIndex.value = (activeIndex.value + step + count) % count;
-      return;
-    }
-    if (event.key === 'Tab' || event.key === 'Enter') {
-      event.preventDefault();
-      const item = suggestions.value[activeIndex.value];
-      if (item) selectSuggestion(item);
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      closeSuggestions();
-      return;
-    }
-  }
+  if (handleSuggestionKeydown(event)) return;
   if (event.key === 'Enter') {
     event.preventDefault();
     add();

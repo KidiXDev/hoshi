@@ -1,22 +1,9 @@
 <script setup lang="ts">
-import {
-  nextTick,
-  onBeforeUnmount,
-  ref,
-  watch,
-  type HTMLAttributes
-} from 'vue';
+import { ref, type HTMLAttributes } from 'vue';
 import PromptSuggestionOptions from '@/components/prompt/PromptSuggestionOptions.vue';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  getPromptTokenRange,
-  replacePromptToken,
-  type PromptTokenRange
-} from '@/services/promptAutocomplete';
-import { searchTags, type AutocompleteItem } from '@/services/tagAutocomplete';
-import { useLauncherStore } from '@/stores/launcherStore';
-import { getCaretCoordinates } from '@/utils/caretCoordinates';
+import { useTagSuggestions } from '@/composables/useTagSuggestions';
 
 // Input/Textarea with the same tag autocomplete as the prompt section.
 // Dropdown is fixed + teleported to body so it escapes dialogs and scroll containers.
@@ -28,131 +15,16 @@ const props = defineProps<{
 }>();
 const model = defineModel<string>({ required: true });
 
-const launcherStore = useLauncherStore();
 const field = ref<{ $el: HTMLInputElement | HTMLTextAreaElement }>();
-const suggestionList = ref<HTMLElement | null>(null);
-const suggestions = ref<AutocompleteItem[]>([]);
-const activeIndex = ref(0);
-const dropdownStyle = ref<Record<string, string>>({});
-let activeRange: PromptTokenRange | null = null;
-let searchTimer: ReturnType<typeof setTimeout> | undefined;
-let searchController: AbortController | undefined;
-
-function el() {
-  return field.value?.$el ?? null;
-}
-
-function closeSuggestions() {
-  clearTimeout(searchTimer);
-  searchController?.abort();
-  suggestions.value = [];
-}
-
-function closeSuggestionsAfterBlur() {
-  setTimeout(closeSuggestions, 150);
-}
-
-// Anchored at the caret; flips above the caret line when there is no room below.
-function updateDropdownPosition(input: HTMLInputElement | HTMLTextAreaElement) {
-  const rect = input.getBoundingClientRect();
-  const caret = getCaretCoordinates(input, input.selectionStart ?? 0);
-  const width = Math.min(320, window.innerWidth - 16);
-  // matches max-h-56
-  const maxHeight = 224;
-  const caretTop = rect.top + input.clientTop + caret.top;
-  const below = caretTop + caret.height + 4;
-  const top =
-    below + maxHeight <= window.innerHeight
-      ? below
-      : Math.max(8, caretTop - 4 - maxHeight);
-  const left = Math.max(
-    8,
-    Math.min(
-      rect.left + input.clientLeft + caret.left,
-      window.innerWidth - width - 8
-    )
-  );
-  dropdownStyle.value = {
-    top: `${top}px`,
-    left: `${left}px`,
-    width: `${width}px`
-  };
-}
-
-function scheduleSuggestions() {
-  clearTimeout(searchTimer);
-  searchController?.abort();
-  const input = el();
-  if (!input || !launcherStore.config.autocompleteEnabled) {
-    return closeSuggestions();
-  }
-  const range = getPromptTokenRange(input.value, input.selectionStart ?? 0);
-  if (!range) return closeSuggestions();
-  activeRange = range;
-  updateDropdownPosition(input);
-  searchTimer = setTimeout(async () => {
-    const controller = new AbortController();
-    searchController = controller;
-    try {
-      const items = await searchTags(
-        range.query,
-        launcherStore.config.autocompleteLimit,
-        range.mode,
-        launcherStore.config.autocompleteAlgorithm
-      );
-      if (controller.signal.aborted) return;
-      suggestions.value = items;
-      activeIndex.value = 0;
-    } catch {
-      // aborted or network failure — leave the list closed
-    }
-  }, 140);
-}
-
-function selectSuggestion(item: AutocompleteItem) {
-  if (!activeRange) return;
-  const result = replacePromptToken(
-    model.value,
-    activeRange,
-    item.insert_text,
-    launcherStore.config
-  );
-  model.value = result.text;
-  closeSuggestions();
-  void nextTick(() => {
-    const input = el();
-    input?.focus();
-    input?.setSelectionRange(result.cursor, result.cursor);
-  });
-}
-
-function handleKeydown(event: KeyboardEvent) {
-  const count = suggestions.value.length;
-  if (count === 0) return;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault();
-    const step = event.key === 'ArrowDown' ? 1 : -1;
-    activeIndex.value = (activeIndex.value + step + count) % count;
-  } else if (event.key === 'Tab' || event.key === 'Enter') {
-    event.preventDefault();
-    const item = suggestions.value[activeIndex.value];
-    if (item) selectSuggestion(item);
-  } else if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    closeSuggestions();
-  }
-}
-
-watch(activeIndex, () => {
-  void nextTick(() => {
-    suggestionList.value
-      ?.querySelector<HTMLElement>(`[data-index="${activeIndex.value}"]`)
-      ?.scrollIntoView({ block: 'nearest' });
-  });
-});
-
-onBeforeUnmount(closeSuggestions);
+const {
+  suggestions,
+  activeIndex,
+  dropdownStyle,
+  scheduleSuggestions,
+  closeSuggestionsAfterBlur,
+  selectSuggestion,
+  handleSuggestionKeydown
+} = useTagSuggestions(model, () => field.value?.$el ?? null);
 </script>
 
 <template>
@@ -165,7 +37,7 @@ onBeforeUnmount(closeSuggestions);
     :class="props.class"
     autocomplete="off"
     @input="scheduleSuggestions"
-    @keydown="handleKeydown"
+    @keydown="handleSuggestionKeydown"
     @blur="closeSuggestionsAfterBlur"
   />
   <Teleport to="body">
