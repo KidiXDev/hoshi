@@ -4,14 +4,12 @@ import { useRouter } from 'vue-router';
 import {
   BookOpen,
   Box,
-  Copy,
   Folder,
   Gamepad2,
   Globe,
   Layers,
   Paintbrush,
   Palette,
-  Pin,
   Search,
   SearchX,
   Shirt,
@@ -20,11 +18,10 @@ import {
   Users,
   X
 } from '@lucide/vue';
-import { toast } from 'vue-sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { wikiPath, type WikiGroup } from '@/services/danbooruWiki';
-import { useWikiPins } from '@/composables/useWikiPins';
+import WikiTagChip from './WikiTagChip.vue';
 
 interface Section {
   title: string;
@@ -34,7 +31,6 @@ interface Section {
 const props = defineProps<{ groups: WikiGroup[] }>();
 
 const router = useRouter();
-const { isPinned, togglePin } = useWikiPins();
 
 const groupQuery = ref('');
 const activeGroupKey = ref('');
@@ -173,17 +169,6 @@ const searchResults = computed(() => {
       .map((link) => ({ ...link, group: group.title }))
   );
 });
-
-function handlePin(tag: string, event?: Event) {
-  event?.stopPropagation();
-  toast.success(togglePin(tag) ? `Pinned "${tag}"` : `Unpinned "${tag}"`);
-}
-
-function handleCopyTag(tag: string, event?: Event) {
-  event?.stopPropagation();
-  void navigator.clipboard.writeText(tag);
-  toast.success(`Copied "${tag}"`);
-}
 </script>
 
 <template>
@@ -354,48 +339,13 @@ function handleCopyTag(tag: string, event?: Event) {
           </div>
 
           <div v-if="searchResults.length" class="flex flex-wrap gap-2">
-            <div
+            <WikiTagChip
               v-for="link in searchResults"
               :key="`${link.group}:${link.title}`"
-              class="group border-border/60 bg-secondary/30 hover:bg-secondary/70 hover:border-primary/50 flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors"
-              @click="router.push(wikiPath(link.title))"
-            >
-              <span
-                class="text-foreground group-hover:text-primary font-medium capitalize transition-colors"
-              >
-                {{ link.label }}
-              </span>
-              <span class="text-muted-foreground/70 truncate text-xs">
-                {{ link.group }}
-              </span>
-
-              <!-- Hover Quick Actions -->
-              <div
-                class="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
-              >
-                <button
-                  type="button"
-                  title="Copy tag"
-                  class="text-muted-foreground hover:text-foreground cursor-pointer p-0.5 transition-colors"
-                  @click="handleCopyTag(link.title, $event)"
-                >
-                  <Copy class="size-3" />
-                </button>
-                <button
-                  type="button"
-                  :title="isPinned(link.title) ? 'Unpin' : 'Pin'"
-                  class="cursor-pointer p-0.5 transition-colors hover:text-amber-400"
-                  :class="
-                    isPinned(link.title)
-                      ? 'text-amber-400'
-                      : 'text-muted-foreground'
-                  "
-                  @click="handlePin(link.title, $event)"
-                >
-                  <Pin class="size-3" />
-                </button>
-              </div>
-            </div>
+              :title="link.title"
+              :label="link.label"
+              :group="link.group"
+            />
           </div>
 
           <!-- Empty search match -->
@@ -441,45 +391,12 @@ function handleCopyTag(tag: string, event?: Event) {
             </div>
 
             <div class="flex flex-wrap gap-2">
-              <div
+              <WikiTagChip
                 v-for="link in section.links"
                 :key="link.title"
-                class="group border-border/60 bg-secondary/30 hover:bg-secondary/70 hover:border-primary/50 flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors"
-                @click="router.push(wikiPath(link.title))"
-              >
-                <span
-                  class="text-foreground group-hover:text-primary font-medium capitalize transition-colors"
-                >
-                  {{ link.label }}
-                </span>
-
-                <!-- Quick actions on hover -->
-                <div
-                  class="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
-                >
-                  <button
-                    type="button"
-                    title="Copy tag"
-                    class="text-muted-foreground hover:text-foreground cursor-pointer p-0.5 transition-colors"
-                    @click="handleCopyTag(link.title, $event)"
-                  >
-                    <Copy class="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    :title="isPinned(link.title) ? 'Unpin' : 'Pin'"
-                    class="cursor-pointer p-0.5 transition-colors hover:text-amber-400"
-                    :class="
-                      isPinned(link.title)
-                        ? 'text-amber-400'
-                        : 'text-muted-foreground'
-                    "
-                    @click="handlePin(link.title, $event)"
-                  >
-                    <Pin class="size-3" />
-                  </button>
-                </div>
-              </div>
+                :title="link.title"
+                :label="link.label"
+              />
             </div>
           </div>
         </div>
