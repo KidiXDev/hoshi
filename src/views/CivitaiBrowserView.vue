@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onActivated,
-  onDeactivated,
-  onMounted,
-  onUnmounted,
-  ref,
-  watch
-} from 'vue';
-import { useVirtualizer } from '@tanstack/vue-virtual';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Bookmark,
@@ -24,6 +14,7 @@ import {
 import { toast } from 'vue-sonner';
 import CivitaiModelCard from '@/components/civitai/CivitaiModelCard.vue';
 import FilterField from '@/components/common/FilterField.vue';
+import FilterSelectField from '@/components/common/FilterSelectField.vue';
 import FilterPopover from '@/components/common/FilterPopover.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,6 +37,7 @@ import {
 import { storeToRefs } from 'pinia';
 import { useRoute, useRouter } from 'vue-router';
 import { useInstalledCivitaiVersions } from '../composables/useInstalledCivitaiVersions';
+import { useVirtualCardGrid } from '../composables/useVirtualCardGrid';
 import {
   cacheCivitaiModel,
   fetchCivitaiModels,
@@ -63,9 +55,6 @@ const SUPPORTED_TYPES =
   'Checkpoint,LORA,LoCon,DoRA,TextualInversion,Hypernetwork,Controlnet,VAE,Upscaler';
 
 const GRID_GAP = 14;
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 53;
-const OVERSCAN_ROWS = 3;
 
 const router = useRouter();
 const route = useRoute();
@@ -84,12 +73,7 @@ const activeImageIndices = ref<Record<number, number>>({});
 const loading = ref(true);
 const loadingMore = ref(false);
 const errorMessage = ref('');
-const scrollViewport = ref<HTMLElement | null>(null);
-const gridWidth = ref(1200);
-const isViewActive = ref(true);
 const showBookmarks = ref(false);
-let resizeObserver: ResizeObserver | null = null;
-let savedScrollTop = 0;
 
 const bookmarkedModels = computed(() => {
   const term = query.value.trim().toLowerCase();
@@ -113,35 +97,22 @@ const canLoadMore = computed(
     models.value.length > 0
 );
 const hasModels = computed(() => visibleModels.value.length > 0);
-const columns = computed(() => {
-  if (gridWidth.value < 600) return 1;
-  if (gridWidth.value < 760) return 2;
-  if (gridWidth.value < 1000) return 3;
-  if (gridWidth.value < 1240) return 4;
-  if (gridWidth.value < 1480) return 5;
-  return 6;
+const {
+  isViewActive,
+  columns,
+  virtualRows,
+  totalVirtualHeight,
+  rememberScroll,
+  scrollToTop,
+  isNearEnd,
+  activate: activateView
+} = useVirtualCardGrid({
+  itemCount: () => visibleModels.value.length,
+  minColumns: 1,
+  columnBreakpoints: [600, 760, 1000, 1240, 1480],
+  gap: GRID_GAP,
+  footerHeight: 53
 });
-const cardWidth = computed(
-  () => (gridWidth.value - GRID_GAP * (columns.value - 1)) / columns.value
-);
-const rowHeight = computed(
-  () => cardWidth.value * CARD_ASPECT_RATIO + CARD_FOOTER_HEIGHT + GRID_GAP
-);
-const totalRows = computed(() =>
-  Math.ceil(visibleModels.value.length / columns.value)
-);
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: totalRows.value,
-    enabled: isViewActive.value,
-    getScrollElement: () => scrollViewport.value,
-    initialOffset: () => savedScrollTop,
-    estimateSize: () => rowHeight.value,
-    overscan: OVERSCAN_ROWS
-  }))
-);
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
 
 function selectedVersion(model: CivitaiModel): CivitaiVersion | undefined {
   const selected = Number(selectedVersions.value[model.id]);
@@ -242,10 +213,7 @@ async function loadModels(append = false) {
   if (append) loadingMore.value = true;
   else loading.value = true;
   errorMessage.value = '';
-  if (!append) {
-    savedScrollTop = 0;
-    scrollViewport.value?.scrollTo({ top: 0 });
-  }
+  if (!append) scrollToTop();
   try {
     const response = await fetchCivitaiModels({
       query: query.value,
@@ -279,9 +247,8 @@ async function loadModels(append = false) {
 }
 
 function handleScroll(event: Event) {
+  rememberScroll(event);
   const target = event.target as HTMLElement;
-  if (!target) return;
-  savedScrollTop = target.scrollTop;
   if (!canLoadMore.value) return;
   const bottomThreshold = 600;
   if (
@@ -292,35 +259,13 @@ function handleScroll(event: Event) {
   }
 }
 
-watch(virtualRows, (rows) => {
-  if (!isViewActive.value || rows.length === 0 || !canLoadMore.value) return;
-  const lastRow = rows.at(-1);
-  if (lastRow && lastRow.index >= totalRows.value - 2) {
+watch(virtualRows, () => {
+  if (isViewActive.value && canLoadMore.value && isNearEnd()) {
     void loadModels(true);
   }
 });
 
-watch(showBookmarks, () => {
-  savedScrollTop = 0;
-  scrollViewport.value?.scrollTo({ top: 0 });
-});
-
-async function restoreBrowseScroll() {
-  isViewActive.value = true;
-  await nextTick();
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
-  if (scrollViewport.value) resizeObserver?.observe(scrollViewport.value);
-  rowVirtualizer.value.measure();
-  rowVirtualizer.value.scrollToOffset(savedScrollTop);
-  scrollViewport.value?.dispatchEvent(new Event('scroll'));
-}
-
-function deactivateView() {
-  isViewActive.value = false;
-  resizeObserver?.disconnect();
-}
+watch(showBookmarks, scrollToTop);
 
 onMounted(async () => {
   if (!civitaiStore.isLoaded) {
@@ -333,10 +278,7 @@ onMounted(async () => {
   apiKey.value = settings?.apiKey ?? '';
   nsfw.value = settings?.nsfw ?? false;
   await loadModels();
-  resizeObserver = new ResizeObserver(([entry]) => {
-    if (entry) gridWidth.value = entry.contentRect.width;
-  });
-  await restoreBrowseScroll();
+  await activateView();
 });
 
 function consumeRouteQuery() {
@@ -350,9 +292,8 @@ function consumeRouteQuery() {
 }
 
 onActivated(() => {
-  isViewActive.value = true;
   if (consumeRouteQuery()) void loadModels(false);
-  void restoreBrowseScroll();
+  void activateView();
 });
 
 async function syncSettingsAndRestore() {
@@ -364,18 +305,13 @@ async function syncSettingsAndRestore() {
   const changed = newApiKey !== apiKey.value || newNsfw !== nsfw.value;
   apiKey.value = newApiKey;
   nsfw.value = newNsfw;
-  await restoreBrowseScroll();
+  await activateView();
   if (changed) {
     void loadModels();
   }
 }
 
 onActivated(syncSettingsAndRestore);
-onDeactivated(deactivateView);
-
-onUnmounted(() => {
-  deactivateView();
-});
 </script>
 
 <template>
@@ -491,28 +427,13 @@ onUnmounted(() => {
               content-class="w-64"
               @reset="resetFilterPopover"
             >
-              <FilterField label="Base model">
-                <Select
-                  v-model="baseModel"
-                  @update:model-value="() => loadModels(false)"
-                >
-                  <SelectTrigger class="w-full text-xs">
-                    <SelectValue placeholder="Base model" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup class="max-h-40 overflow-y-auto">
-                      <SelectItem value="all">All base models</SelectItem>
-                      <SelectItem
-                        v-for="value in baseModels"
-                        :key="value"
-                        :value="value"
-                      >
-                        {{ value }}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </FilterField>
+              <FilterSelectField
+                v-model="baseModel"
+                label="Base model"
+                all-label="All base models"
+                :options="baseModels"
+                @update:model-value="() => loadModels(false)"
+              />
 
               <FilterField label="Sort">
                 <Select
@@ -574,7 +495,7 @@ onUnmounted(() => {
 
     <!-- Main Content Viewport -->
     <div
-      ref="scrollViewport"
+      ref="gridViewport"
       class="min-h-0 flex-1 overflow-y-auto p-5"
       @scroll.passive="handleScroll"
     >

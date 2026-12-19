@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import { useElementSize } from '@vueuse/core';
-import { useVirtualizer } from '@tanstack/vue-virtual';
 import { FolderOpen, Images, Loader2 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
+import { useVirtualGrid } from '@/composables/useVirtualGrid';
 import {
   Dialog,
   DialogCloseButton,
@@ -50,34 +50,18 @@ watch(open, (isOpen) => {
   if (isOpen) void loadImages();
 });
 
-// Virtualized grid of 3:4 thumbnails
 const GRID_GAP = 12;
-const CARD_ASPECT_RATIO = 4 / 3;
 const scrollViewport = ref<HTMLElement | null>(null);
 const gridEl = ref<HTMLElement | null>(null);
 const { width: gridWidth } = useElementSize(gridEl);
-const columns = computed(() => {
-  if (gridWidth.value < 640) return 3;
-  if (gridWidth.value < 900) return 4;
-  if (gridWidth.value < 1200) return 5;
-  return 6;
+const { columns, virtualRows, totalVirtualHeight } = useVirtualGrid({
+  gridWidth,
+  scrollElement: () => scrollViewport.value,
+  itemCount: () => images.value.length,
+  minColumns: 3,
+  columnBreakpoints: [640, 900, 1200],
+  gap: GRID_GAP
 });
-const rowHeight = computed(() => {
-  const cardWidth =
-    (gridWidth.value - GRID_GAP * (columns.value - 1)) / columns.value;
-  return cardWidth * CARD_ASPECT_RATIO + GRID_GAP;
-});
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: Math.ceil(images.value.length / columns.value),
-    getScrollElement: () => scrollViewport.value,
-    estimateSize: () => rowHeight.value,
-    overscan: 2
-  }))
-);
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
-watch(rowHeight, () => rowVirtualizer.value.measure());
 
 function selectImage(image: OutputImage) {
   emit('select', image);

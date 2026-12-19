@@ -31,7 +31,6 @@ function viewStateFor(category: ModelPreviewCategory): SelectorViewState {
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useElementSize } from '@vueuse/core';
-import { useVirtualizer } from '@tanstack/vue-virtual';
 import {
   Check,
   Folder,
@@ -65,6 +64,7 @@ import {
 } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useLocalModelsIndexQuery } from '../../composables/useModelManagerQueries';
+import { useVirtualGrid } from '../../composables/useVirtualGrid';
 import { useComfyStore } from '../../stores/comfyStore';
 
 const props = withDefaults(
@@ -171,36 +171,19 @@ const filteredModels = computed(() => {
   });
 });
 
-// Virtualized grid: same card geometry as CivitaiBrowserView (3:4 thumb + footer).
 const GRID_GAP = 14;
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 53;
 const scrollViewport = ref<HTMLElement | null>(null);
 const gridEl = ref<HTMLElement | null>(null);
 const { width: gridWidth } = useElementSize(gridEl);
-const columns = computed(() => {
-  if (gridWidth.value < 640) return 2;
-  if (gridWidth.value < 768) return 3;
-  if (gridWidth.value < 1024) return 4;
-  return 5;
+const { columns, virtualRows, totalVirtualHeight } = useVirtualGrid({
+  gridWidth,
+  scrollElement: () => scrollViewport.value,
+  itemCount: () => filteredModels.value.length,
+  minColumns: 2,
+  columnBreakpoints: [640, 768, 1024],
+  gap: GRID_GAP,
+  footerHeight: 53
 });
-const rowHeight = computed(() => {
-  const cardWidth =
-    (gridWidth.value - GRID_GAP * (columns.value - 1)) / columns.value;
-  return cardWidth * CARD_ASPECT_RATIO + CARD_FOOTER_HEIGHT + GRID_GAP;
-});
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: Math.ceil(filteredModels.value.length / columns.value),
-    getScrollElement: () => scrollViewport.value,
-    estimateSize: () => rowHeight.value,
-    overscan: 2
-  }))
-);
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
-// estimateSize changes don't invalidate cached row sizes; remeasure on resize.
-watch(rowHeight, () => rowVirtualizer.value.measure());
 let pendingScrollRestore = false;
 
 watch(

@@ -1,17 +1,8 @@
 <script setup lang="ts">
 import FilterPopover from '@/components/common/FilterPopover.vue';
 import GalleryFilterSelect from '@/components/common/GalleryFilterSelect.vue';
-import {
-  computed,
-  nextTick,
-  onActivated,
-  onDeactivated,
-  onMounted,
-  onUnmounted,
-  ref,
-  watch
-} from 'vue';
-import { useVirtualizer } from '@tanstack/vue-virtual';
+import { useVirtualCardGrid } from '@/composables/useVirtualCardGrid';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import {
   BookOpen,
   Dices,
@@ -91,6 +82,41 @@ const errorMessage = ref('');
 const characterSort = ref<CharacterSortOption>('count');
 const artistSort = ref<ArtistSortOption>('count');
 const copyrightSort = ref<CopyrightSortOption>('count');
+const SORT_OPTIONS: Record<
+  BrowseTab,
+  Array<{ value: ArtistSortOption; label: string }>
+> = {
+  characters: [
+    { value: 'count', label: 'Most Popular' },
+    { value: 'az', label: 'A to Z' },
+    { value: 'random', label: 'Random' }
+  ],
+  artists: [
+    { value: 'count', label: 'Most Popular' },
+    { value: 'score', label: 'Highest Score' },
+    { value: 'az', label: 'A to Z' },
+    { value: 'random', label: 'Random' }
+  ],
+  copyrights: [
+    { value: 'count', label: 'Most Popular' },
+    { value: 'az', label: 'A to Z' },
+    { value: 'random', label: 'Random' }
+  ]
+};
+const activeSort = computed<ArtistSortOption>({
+  get: () => {
+    if (activeTab.value === 'characters') return characterSort.value;
+    if (activeTab.value === 'artists') return artistSort.value;
+    return copyrightSort.value;
+  },
+  set: (value) => {
+    if (activeTab.value === 'artists') artistSort.value = value;
+    else if (value !== 'score') {
+      if (activeTab.value === 'characters') characterSort.value = value;
+      else copyrightSort.value = value;
+    }
+  }
+});
 const randomSeed = ref(Math.floor(Math.random() * 1_000_000));
 
 // Character Filters
@@ -130,18 +156,6 @@ const selectedDetailItem = ref<
 >(null);
 const isDetailOpen = ref(false);
 
-// Virtualization geometry parameters (consistent with Booru & Civitai galleries)
-const GRID_GAP = 14;
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 64;
-const OVERSCAN_ROWS = 3;
-
-const scrollViewport = ref<HTMLElement | null>(null);
-const gridWidth = ref(1200);
-const isViewActive = ref(true);
-let resizeObserver: ResizeObserver | null = null;
-let savedScrollTop = 0;
-
 const currentItems = computed<
   (AnimaDexCharacter | AnimaDexArtist | AnimaDexCopyright)[]
 >(() => {
@@ -153,42 +167,24 @@ const currentItems = computed<
 const hasItems = computed(() => currentItems.value.length > 0);
 const hasMore = computed(() => currentPage.value < totalPages.value);
 
-const columns = computed(() => {
-  if (gridWidth.value < 540) return 2;
-  if (gridWidth.value < 840) return 3;
-  if (gridWidth.value < 1140) return 4;
-  if (gridWidth.value < 1500) return 5;
-  if (gridWidth.value < 1860) return 6;
-  return 7;
+const GRID_GAP = 14;
+const {
+  isViewActive,
+  columns,
+  virtualRows,
+  totalVirtualHeight,
+  rememberScroll,
+  scrollToTop,
+  isNearEnd,
+  activate: activateView
+} = useVirtualCardGrid({
+  itemCount: () => currentItems.value.length,
+  minColumns: 2,
+  columnBreakpoints: [540, 840, 1140, 1500, 1860],
+  gap: GRID_GAP,
+  footerHeight: 64,
+  widthInset: 40
 });
-
-const cardWidth = computed(() => {
-  const totalGapWidth = GRID_GAP * (columns.value - 1);
-  return Math.max(80, (gridWidth.value - totalGapWidth) / columns.value);
-});
-
-const cardImageHeight = computed(() => cardWidth.value * CARD_ASPECT_RATIO);
-const rowHeight = computed(
-  () => cardImageHeight.value + CARD_FOOTER_HEIGHT + GRID_GAP
-);
-
-const totalRows = computed(() =>
-  Math.ceil(currentItems.value.length / columns.value)
-);
-
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: totalRows.value,
-    enabled: isViewActive.value,
-    getScrollElement: () => scrollViewport.value,
-    initialOffset: () => savedScrollTop,
-    estimateSize: () => rowHeight.value,
-    overscan: OVERSCAN_ROWS
-  }))
-);
-
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
 
 const activeFilterCount = computed(() => {
   let count = 0;
@@ -236,10 +232,7 @@ async function performSearch(reset = true) {
     if (activeTab.value === 'characters') charactersList.value = [];
     else if (activeTab.value === 'artists') artistsList.value = [];
     else copyrightsList.value = [];
-    if (scrollViewport.value) {
-      scrollViewport.value.scrollTop = 0;
-      savedScrollTop = 0;
-    }
+    scrollToTop();
   }
 
   try {
@@ -332,9 +325,8 @@ async function loadMore() {
 
 function handleScroll(e: Event) {
   if (!isViewActive.value) return;
+  rememberScroll(e);
   const target = e.target as HTMLElement;
-  if (!target) return;
-  savedScrollTop = target.scrollTop;
   if (isLoading.value || loadingMore.value || !hasMore.value || !hasItems.value)
     return;
   const bottomThreshold = 600;
@@ -346,20 +338,16 @@ function handleScroll(e: Event) {
   }
 }
 
-watch(virtualRows, (rows) => {
+watch(virtualRows, () => {
   if (
     !isViewActive.value ||
-    rows.length === 0 ||
     isLoading.value ||
     loadingMore.value ||
     !hasMore.value ||
     !hasItems.value
   )
     return;
-  const lastRow = rows.at(-1);
-  if (lastRow && lastRow.index >= totalRows.value - 2) {
-    void loadMore();
-  }
+  if (isNearEnd()) void loadMore();
 });
 
 function clearSearch() {
@@ -375,7 +363,6 @@ function handleTabChange(tab: BrowseTab) {
   if (activeTab.value === tab) return;
   activeTab.value = tab;
   searchQuery.value = '';
-  savedScrollTop = 0;
   void loadFacets();
   void performSearch(true);
 }
@@ -387,7 +374,6 @@ function resetAllFilters() {
   characterSort.value = 'count';
   artistSort.value = 'count';
   copyrightSort.value = 'count';
-  savedScrollTop = 0;
   void performSearch(true);
 }
 
@@ -416,13 +402,11 @@ function handleSendToWorkflow(trigger: string) {
 function filterBySeriesFromDetail(seriesSlug: string) {
   activeTab.value = 'characters';
   selectedSeries.value = seriesSlug;
-  savedScrollTop = 0;
   void performSearch(true);
 }
 
 function filterByTagFromDetail(tag: string) {
   searchQuery.value = tag;
-  savedScrollTop = 0;
   void performSearch(true);
 }
 
@@ -430,42 +414,11 @@ function handleSelectSeriesCard(copyright: AnimaDexCopyright) {
   activeTab.value = 'characters';
   selectedSeries.value = copyright.slug;
   searchQuery.value = '';
-  savedScrollTop = 0;
   void performSearch(true);
 }
 
-async function activateView() {
-  isViewActive.value = true;
-  if (scrollViewport.value) resizeObserver?.observe(scrollViewport.value);
-  await nextTick();
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
-  rowVirtualizer.value.measure();
-  rowVirtualizer.value.scrollToOffset(savedScrollTop);
-  if (scrollViewport.value && savedScrollTop > 0) {
-    scrollViewport.value.scrollTop = savedScrollTop;
-  }
-  scrollViewport.value?.dispatchEvent(new Event('scroll'));
-}
-
-function deactivateView() {
-  isViewActive.value = false;
-  resizeObserver?.disconnect();
-}
-
 onMounted(() => {
-  resizeObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.contentRect.width > 0) {
-        gridWidth.value = entry.contentRect.width - 40;
-      }
-    }
-  });
-  if (scrollViewport.value) {
-    resizeObserver.observe(scrollViewport.value);
-    void activateView();
-  }
+  void activateView();
   void loadFacets();
   if (!hasItems.value) {
     void performSearch(true);
@@ -473,8 +426,6 @@ onMounted(() => {
 });
 
 onActivated(activateView);
-onDeactivated(deactivateView);
-onUnmounted(deactivateView);
 
 watch(
   [
@@ -571,62 +522,27 @@ watch(
             </button>
           </div>
 
-          <!-- Sort Selection -->
-          <Select v-if="activeTab === 'characters'" v-model="characterSort">
+          <Select v-model="activeSort">
             <SelectTrigger class="bg-secondary/80 h-9 w-36 text-xs font-medium">
               <SelectValue placeholder="Sort" />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup class="max-h-40 overflow-y-auto">
-                <SelectItem value="count" class="text-xs"
-                  >Most Popular</SelectItem
+                <SelectItem
+                  v-for="option in SORT_OPTIONS[activeTab]"
+                  :key="option.value"
+                  :value="option.value"
+                  class="text-xs"
                 >
-                <SelectItem value="az" class="text-xs">A to Z</SelectItem>
-                <SelectItem value="random" class="text-xs">Random</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-
-          <Select v-else-if="activeTab === 'artists'" v-model="artistSort">
-            <SelectTrigger class="bg-secondary/80 h-9 w-36 text-xs font-medium">
-              <SelectValue placeholder="Sort" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup class="max-h-40 overflow-y-auto">
-                <SelectItem value="count" class="text-xs"
-                  >Most Popular</SelectItem
-                >
-                <SelectItem value="score" class="text-xs"
-                  >Highest Score</SelectItem
-                >
-                <SelectItem value="az" class="text-xs">A to Z</SelectItem>
-                <SelectItem value="random" class="text-xs">Random</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-
-          <Select v-else v-model="copyrightSort">
-            <SelectTrigger class="bg-secondary/80 h-9 w-36 text-xs font-medium">
-              <SelectValue placeholder="Sort" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup class="max-h-40 overflow-y-auto">
-                <SelectItem value="count" class="text-xs"
-                  >Most Popular</SelectItem
-                >
-                <SelectItem value="az" class="text-xs">A to Z</SelectItem>
-                <SelectItem value="random" class="text-xs">Random</SelectItem>
+                  {{ option.label }}
+                </SelectItem>
               </SelectGroup>
             </SelectContent>
           </Select>
 
           <!-- Re-roll Random Seed Button -->
           <Button
-            v-if="
-              (activeTab === 'characters' && characterSort === 'random') ||
-              (activeTab === 'artists' && artistSort === 'random') ||
-              (activeTab === 'copyrights' && copyrightSort === 'random')
-            "
+            v-if="activeSort === 'random'"
             type="button"
             variant="outline"
             size="sm"
@@ -756,7 +672,7 @@ watch(
     </template>
 
     <main
-      ref="scrollViewport"
+      ref="gridViewport"
       class="min-h-0 flex-1 overflow-y-auto p-5"
       @scroll.passive="handleScroll"
     >

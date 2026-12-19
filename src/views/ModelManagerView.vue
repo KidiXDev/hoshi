@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onActivated,
-  onDeactivated,
-  onMounted,
-  onUnmounted,
-  ref,
-  watch
-} from 'vue';
-import { useVirtualizer } from '@tanstack/vue-virtual';
+import { computed, onActivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
   ArrowDownUp,
@@ -37,6 +27,7 @@ import { toast } from 'vue-sonner';
 import PageLayout from '@/components/layout/PageLayout.vue';
 import NoticeBanner from '@/components/layout/NoticeBanner.vue';
 import FilterField from '@/components/common/FilterField.vue';
+import FilterSelectField from '@/components/common/FilterSelectField.vue';
 import FilterPopover from '@/components/common/FilterPopover.vue';
 import OutputImagePickerDialog from '@/components/common/OutputImagePickerDialog.vue';
 import { Badge } from '@/components/ui/badge';
@@ -81,6 +72,7 @@ import ModelSyncDialog from '@/components/models/ModelSyncDialog.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { useModelFileDrop } from '@/composables/useModelFileDrop';
 import { useModelSyncDialog } from '@/composables/useModelSyncDialog';
+import { useVirtualCardGrid } from '@/composables/useVirtualCardGrid';
 import {
   loadCivitaiApiKey,
   useDeleteModelMutation,
@@ -123,9 +115,6 @@ import {
 defineOptions({ name: 'ModelManagerView' });
 
 const GRID_GAP = 14;
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 53;
-const OVERSCAN_ROWS = 3;
 const CATEGORY_ORDER = [
   'checkpoints',
   'diffusion_models',
@@ -167,9 +156,6 @@ const setPreview = useSetModelPreviewMutation();
 const removeModel = useDeleteModelMutation();
 const moveModel = useMoveModelMutation();
 
-const scrollViewport = ref<HTMLElement | null>(null);
-const gridWidth = ref(1200);
-const isViewActive = ref(true);
 const dismissedWarnings = ref(false);
 // Thumbnail failed → fall back to the full preview; full failed → placeholder.
 const failedPreviewUrls = ref(new Set<string>());
@@ -198,8 +184,6 @@ const {
   onSynced: resetFailedPreviews
 });
 let dragStartTimer: ReturnType<typeof setTimeout> | undefined;
-let resizeObserver: ResizeObserver | null = null;
-let savedScrollTop = 0;
 let unlistenIndex: UnlistenFn | null = null;
 let unlistenSync: UnlistenFn | null = null;
 
@@ -250,35 +234,20 @@ const unsyncedCount = computed(
     ).length
 );
 
-const columns = computed(() => {
-  if (gridWidth.value < 600) return 1;
-  if (gridWidth.value < 760) return 2;
-  if (gridWidth.value < 1000) return 3;
-  if (gridWidth.value < 1240) return 4;
-  if (gridWidth.value < 1480) return 5;
-  return 6;
+const {
+  columns,
+  virtualRows,
+  totalVirtualHeight,
+  rememberScroll,
+  scrollToTop,
+  activate: restoreScroll
+} = useVirtualCardGrid({
+  itemCount: () => filteredModels.value.length,
+  minColumns: 1,
+  columnBreakpoints: [600, 760, 1000, 1240, 1480],
+  gap: GRID_GAP,
+  footerHeight: 53
 });
-const cardWidth = computed(
-  () => (gridWidth.value - GRID_GAP * (columns.value - 1)) / columns.value
-);
-const rowHeight = computed(
-  () => cardWidth.value * CARD_ASPECT_RATIO + CARD_FOOTER_HEIGHT + GRID_GAP
-);
-const totalRows = computed(() =>
-  Math.ceil(filteredModels.value.length / columns.value)
-);
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: totalRows.value,
-    enabled: isViewActive.value,
-    getScrollElement: () => scrollViewport.value,
-    initialOffset: () => savedScrollTop,
-    estimateSize: () => rowHeight.value,
-    overscan: OVERSCAN_ROWS
-  }))
-);
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
 
 const syncPercent = computed(() => {
   const progress = syncProgress.value;
@@ -533,10 +502,6 @@ function isLocalOnly(model: LocalModel) {
   return !model.civitai && model.syncAttemptedMs > 0;
 }
 
-function handleScroll(event: Event) {
-  savedScrollTop = (event.target as HTMLElement).scrollTop;
-}
-
 function clearSearch() {
   search.value = '';
 }
@@ -545,32 +510,10 @@ function toggleSortDir() {
   sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
 }
 
-watch([search, category, baseModel, sync, preview, sort, sortDir], () => {
-  savedScrollTop = 0;
-  scrollViewport.value?.scrollTo({ top: 0 });
-});
-
-async function restoreScroll() {
-  isViewActive.value = true;
-  await nextTick();
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
-  if (scrollViewport.value) resizeObserver?.observe(scrollViewport.value);
-  rowVirtualizer.value.measure();
-  rowVirtualizer.value.scrollToOffset(savedScrollTop);
-}
-
-function deactivateView() {
-  isViewActive.value = false;
-  resizeObserver?.disconnect();
-}
+watch([search, category, baseModel, sync, preview, sort, sortDir], scrollToTop);
 
 onMounted(async () => {
   await store.loadState();
-  resizeObserver = new ResizeObserver(([entry]) => {
-    if (entry) gridWidth.value = entry.contentRect.width;
-  });
   unlistenIndex = await onModelIndexProgress((progress) => {
     indexProgress.value = progress.stage === 'done' ? null : progress;
   });
@@ -589,9 +532,7 @@ onMounted(async () => {
 onActivated(() => {
   void restoreScroll();
 });
-onDeactivated(deactivateView);
 onUnmounted(() => {
-  deactivateView();
   unlistenIndex?.();
   unlistenSync?.();
 });
@@ -693,25 +634,12 @@ onUnmounted(() => {
               :columns="2"
               @reset="resetFilterPopover"
             >
-              <FilterField label="Base model">
-                <Select v-model="baseModel">
-                  <SelectTrigger class="w-full text-xs">
-                    <SelectValue placeholder="Base model" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup class="max-h-40 overflow-y-auto">
-                      <SelectItem value="all">All base models</SelectItem>
-                      <SelectItem
-                        v-for="value in baseModels"
-                        :key="value"
-                        :value="value"
-                      >
-                        {{ value }}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </FilterField>
+              <FilterSelectField
+                v-model="baseModel"
+                label="Base model"
+                all-label="All base models"
+                :options="baseModels"
+              />
 
               <FilterField label="Civitai">
                 <Select v-model="sync">
@@ -843,9 +771,9 @@ onUnmounted(() => {
     </template>
 
     <div
-      ref="scrollViewport"
+      ref="gridViewport"
       class="min-h-0 flex-1 overflow-y-auto p-5"
-      @scroll.passive="handleScroll"
+      @scroll.passive="rememberScroll"
     >
       <NoticeBanner
         v-if="!launcherStore.hasComfyDirectory"

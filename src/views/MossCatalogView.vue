@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useVirtualizer } from '@tanstack/vue-virtual';
 import {
   Dices,
   ImageOff,
@@ -9,16 +8,7 @@ import {
   Shapes,
   X
 } from '@lucide/vue';
-import {
-  computed,
-  nextTick,
-  onActivated,
-  onDeactivated,
-  onMounted,
-  onUnmounted,
-  ref,
-  watch
-} from 'vue';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import FilterPopover from '@/components/common/FilterPopover.vue';
 import GalleryFilterSelect from '@/components/common/GalleryFilterSelect.vue';
@@ -38,6 +28,7 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useVirtualCardGrid } from '@/composables/useVirtualCardGrid';
 import {
   getMossCatalogFacets,
   searchMossCatalog
@@ -95,52 +86,27 @@ const filterModels = [
 const selectedEntry = ref<MossCatalogEntry | null>(null);
 const isDetailOpen = ref(false);
 
-// Virtual grid geometry
 const GRID_GAP = 14;
-const CARD_ASPECT_RATIO = 4 / 3;
-const CARD_FOOTER_HEIGHT = 64;
-const OVERSCAN_ROWS = 3;
-
-const scrollViewport = ref<HTMLElement | null>(null);
-const gridWidth = ref(1200);
-const isViewActive = ref(true);
-let resizeObserver: ResizeObserver | null = null;
-let savedScrollTop = 0;
+const {
+  isViewActive,
+  columns,
+  virtualRows,
+  totalVirtualHeight,
+  rememberScroll,
+  scrollToTop,
+  isNearEnd,
+  activate: activateView
+} = useVirtualCardGrid({
+  itemCount: () => items.value.length,
+  minColumns: 2,
+  columnBreakpoints: [540, 840, 1140, 1500, 1860],
+  gap: GRID_GAP,
+  footerHeight: 64,
+  widthInset: 40
+});
 
 const hasItems = computed(() => items.value.length > 0);
 const hasMore = computed(() => currentPage.value < totalPages.value);
-
-const columns = computed(() => {
-  if (gridWidth.value < 540) return 2;
-  if (gridWidth.value < 840) return 3;
-  if (gridWidth.value < 1140) return 4;
-  if (gridWidth.value < 1500) return 5;
-  if (gridWidth.value < 1860) return 6;
-  return 7;
-});
-const cardWidth = computed(() =>
-  Math.max(
-    80,
-    (gridWidth.value - GRID_GAP * (columns.value - 1)) / columns.value
-  )
-);
-const rowHeight = computed(
-  () => cardWidth.value * CARD_ASPECT_RATIO + CARD_FOOTER_HEIGHT + GRID_GAP
-);
-const totalRows = computed(() => Math.ceil(items.value.length / columns.value));
-
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: totalRows.value,
-    enabled: isViewActive.value,
-    getScrollElement: () => scrollViewport.value,
-    initialOffset: () => savedScrollTop,
-    estimateSize: () => rowHeight.value,
-    overscan: OVERSCAN_ROWS
-  }))
-);
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
-const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
 
 const categoryLabels = computed(
   () =>
@@ -171,8 +137,7 @@ async function performSearch(reset = true) {
     isLoading.value = true;
     errorMessage.value = '';
     items.value = [];
-    savedScrollTop = 0;
-    if (scrollViewport.value) scrollViewport.value.scrollTop = 0;
+    scrollToTop();
   }
   const isCharacter = activeKind.value === 'character';
   try {
@@ -212,16 +177,14 @@ async function loadMore() {
 
 function handleScroll(event: Event) {
   if (!isViewActive.value) return;
+  rememberScroll(event);
   const target = event.target as HTMLElement;
-  savedScrollTop = target.scrollTop;
   if (target.scrollHeight - target.scrollTop - target.clientHeight < 600)
     void loadMore();
 }
 
-watch(virtualRows, (rows) => {
-  const lastRow = rows.at(-1);
-  if (isViewActive.value && lastRow && lastRow.index >= totalRows.value - 2)
-    void loadMore();
+watch(virtualRows, () => {
+  if (isViewActive.value && isNearEnd()) void loadMore();
 });
 
 function handleTabChange(kind: MossCatalogKind) {
@@ -283,42 +246,13 @@ function filterByTag(tag: string) {
   void performSearch(true);
 }
 
-async function activateView() {
-  isViewActive.value = true;
-  if (scrollViewport.value) resizeObserver?.observe(scrollViewport.value);
-  await nextTick();
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
-  rowVirtualizer.value.measure();
-  rowVirtualizer.value.scrollToOffset(savedScrollTop);
-  if (scrollViewport.value && savedScrollTop > 0)
-    scrollViewport.value.scrollTop = savedScrollTop;
-}
-
-function deactivateView() {
-  isViewActive.value = false;
-  resizeObserver?.disconnect();
-}
-
 onMounted(() => {
-  resizeObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.contentRect.width > 0)
-        gridWidth.value = entry.contentRect.width - 40;
-    }
-  });
-  if (scrollViewport.value) {
-    resizeObserver.observe(scrollViewport.value);
-    void activateView();
-  }
+  void activateView();
   void loadFacets();
   void performSearch(true);
 });
 
 onActivated(activateView);
-onDeactivated(deactivateView);
-onUnmounted(deactivateView);
 
 watch([sort, ...filterModels], () => {
   if (isViewActive.value) void performSearch(true);
@@ -530,7 +464,7 @@ watch([sort, ...filterModels], () => {
     </template>
 
     <main
-      ref="scrollViewport"
+      ref="gridViewport"
       class="min-h-0 flex-1 overflow-y-auto p-5"
       @scroll.passive="handleScroll"
     >
