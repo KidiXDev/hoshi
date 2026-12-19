@@ -1,3 +1,4 @@
+import { provideMessageScroller } from '@/components/ui/message-scroller/useMessageScroller';
 import { computed, ref } from 'vue';
 import { useLauncherStore } from '../stores/launcherStore';
 import type { LogStreamFilter } from '../types/launcher';
@@ -32,4 +33,23 @@ export function useLogView(isVisible: () => boolean = () => true) {
   }
 
   return { filterText, streamFilter, filteredLogs, copyAllLogs };
+}
+
+export function useLogFollowScroll() {
+  const autoScroll = ref(true);
+  const { context: terminalScroll } = provideMessageScroller({
+    get autoScroll() {
+      return autoScroll.value;
+    }
+  });
+  const isFollowing = computed(
+    () => autoScroll.value && !terminalScroll.scrollable.value.end
+  );
+
+  function toggleAutoScroll() {
+    autoScroll.value = !isFollowing.value;
+    if (autoScroll.value) terminalScroll.scrollToEnd();
+  }
+
+  return { isFollowing, toggleAutoScroll };
 }

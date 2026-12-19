@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useLocalStorage } from '@vueuse/core';
 import { ArrowDown, Copy, Pause, Terminal, Trash2 } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
@@ -9,29 +9,19 @@ import {
   MessageScrollerContent,
   MessageScrollerViewport
 } from '@/components/ui/message-scroller';
-import { provideMessageScroller } from '@/components/ui/message-scroller/useMessageScroller';
+import LogStreamFilterToggle from '@/components/common/LogStreamFilterToggle.vue';
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle
 } from '@/components/ui/sheet';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useLauncherStore } from '../../stores/launcherStore';
-import type { LogStreamFilter } from '../../types/launcher';
-import { useLogView } from '../../composables/useLogView';
+import { useLogFollowScroll, useLogView } from '../../composables/useLogView';
 import LogLine from '../common/LogLine.vue';
 
 const launcherStore = useLauncherStore();
-const autoScroll = ref(true);
-const { context: terminalScroll } = provideMessageScroller({
-  get autoScroll() {
-    return autoScroll.value;
-  }
-});
-const isFollowing = computed(
-  () => autoScroll.value && !terminalScroll.scrollable.value.end
-);
+const { isFollowing, toggleAutoScroll } = useLogFollowScroll();
 const { filterText, streamFilter, filteredLogs, copyAllLogs } = useLogView(
   () => launcherStore.isTerminalOpen
 );
@@ -79,11 +69,6 @@ function startResize(event: PointerEvent) {
     () => handle.removeEventListener('pointermove', resizeToPointer),
     { once: true }
   );
-}
-
-function toggleAutoScroll() {
-  autoScroll.value = !isFollowing.value;
-  if (autoScroll.value) terminalScroll.scrollToEnd();
 }
 </script>
 
@@ -144,45 +129,7 @@ function toggleAutoScroll() {
             />
 
             <!-- Stream Type Filter -->
-            <ToggleGroup
-              type="single"
-              :model-value="streamFilter"
-              class="gap-1"
-              @update:model-value="
-                (val: any) => {
-                  if (val) streamFilter = val as LogStreamFilter;
-                }
-              "
-            >
-              <ToggleGroupItem
-                value="all"
-                size="sm"
-                class="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground h-6 px-2 text-xs"
-              >
-                All
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="stdout"
-                size="sm"
-                class="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground h-6 px-2 text-xs"
-              >
-                Out
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="stderr"
-                size="sm"
-                class="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground h-6 px-2 text-xs"
-              >
-                Err
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="system"
-                size="sm"
-                class="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground h-6 px-2 text-xs"
-              >
-                Sys
-              </ToggleGroupItem>
-            </ToggleGroup>
+            <LogStreamFilterToggle v-model="streamFilter" short />
 
             <!-- Auto-scroll toggle -->
             <Button
