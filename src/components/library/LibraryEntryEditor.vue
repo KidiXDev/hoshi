@@ -6,15 +6,16 @@ import {
   ChevronDown,
   ChevronUp,
   Image as ImageIcon,
-  Layers,
   LayoutGrid,
   Loader2,
   RotateCcw,
-  Sparkles,
   Trash2,
-  User,
   X
 } from '@lucide/vue';
+import {
+  LIBRARY_CATEGORY_TABS,
+  type LibraryCategoryTab
+} from './libraryCategoryTabs';
 import EditableNumberBadge from '@/components/common/EditableNumberBadge.vue';
 import ModelGridSelectorDialog from '@/components/common/ModelGridSelectorDialog.vue';
 import OutputImagePickerDialog from '@/components/common/OutputImagePickerDialog.vue';
@@ -53,13 +54,7 @@ import type {
 import { useWorkflowStore } from '@/stores/workflowStore';
 import { toRef } from 'vue';
 
-type CategoryTab = 'prompts' | 'loras' | 'characters';
-const categoryTabs: Array<{ id: CategoryTab; label: string; icon: unknown }> = [
-  { id: 'prompts', label: 'Prompts', icon: Sparkles },
-  { id: 'loras', label: 'LoRAs', icon: Layers },
-  { id: 'characters', label: 'Characters', icon: User }
-];
-const props = defineProps<{ category: CategoryTab }>();
+const props = defineProps<{ category: LibraryCategoryTab }>();
 const activeTab = toRef(props, 'category');
 const emit = defineEmits<{ delete: [entry: LibraryListEntry] }>();
 const libraryStore = useLibraryStore();
@@ -327,12 +322,12 @@ defineExpose({ create: openCreateEditor, edit: openEditEditor, closeDeleted });
           class="text-foreground flex items-center gap-2 text-sm font-bold"
         >
           <component
-            :is="categoryTabs.find((t) => t.id === activeTab)?.icon"
+            :is="LIBRARY_CATEGORY_TABS.find((t) => t.id === activeTab)?.icon"
             class="text-primary h-4 w-4"
           />
           {{
             editorMode === 'create'
-              ? `Add ${categoryTabs.find((t) => t.id === activeTab)?.label} Entry`
+              ? `Add ${LIBRARY_CATEGORY_TABS.find((t) => t.id === activeTab)?.label} Entry`
               : `Edit "${editorName}"`
           }}
         </DialogTitle>

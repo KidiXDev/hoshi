@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import LibraryEntryCard from '@/components/library/LibraryEntryCard.vue';
 import LibraryEntryEditor from '@/components/library/LibraryEntryEditor.vue';
+import {
+  LIBRARY_CATEGORY_TABS,
+  type LibraryCategoryTab
+} from '@/components/library/libraryCategoryTabs';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -10,15 +14,12 @@ import {
   Copy,
   CopyPlus,
   FolderOpen,
-  Layers,
   MessageSquareText,
   Pencil,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
-  User,
   X
 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
@@ -64,23 +65,17 @@ const { confirm } = useConfirmDialog();
 
 // Category tab state
 
-type CategoryTab = 'prompts' | 'loras' | 'characters';
-
-const categoryTabs: Array<{ id: CategoryTab; label: string; icon: unknown }> = [
-  { id: 'prompts', label: 'Prompts', icon: Sparkles },
-  { id: 'loras', label: 'LoRAs', icon: Layers },
-  { id: 'characters', label: 'Characters', icon: User }
-];
-
-const activeTab = ref<CategoryTab>('prompts');
+const activeTab = ref<LibraryCategoryTab>('prompts');
 const activeTabMeta = computed(
-  () => categoryTabs.find((t) => t.id === activeTab.value) ?? categoryTabs[0]
+  () =>
+    LIBRARY_CATEGORY_TABS.find((t) => t.id === activeTab.value) ??
+    LIBRARY_CATEGORY_TABS[0]
 );
 
 onMounted(() => {
   const tabParam = route.query.tab as string;
-  if (tabParam && categoryTabs.some((t) => t.id === tabParam)) {
-    activeTab.value = tabParam as CategoryTab;
+  if (tabParam && LIBRARY_CATEGORY_TABS.some((t) => t.id === tabParam)) {
+    activeTab.value = tabParam as LibraryCategoryTab;
   }
   void loadAll();
 });
@@ -318,7 +313,7 @@ const copiedEntryId = ref<string | null>(null);
           class="border-border bg-muted/60 flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5"
         >
           <button
-            v-for="tab in categoryTabs"
+            v-for="tab in LIBRARY_CATEGORY_TABS"
             :key="tab.id"
             type="button"
             role="tab"
