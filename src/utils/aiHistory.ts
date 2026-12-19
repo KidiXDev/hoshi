@@ -92,27 +92,24 @@ export function sanitizeLegacySessionInvocations(session: ChatSession) {
       )
         part.invocation.state = 'rejected';
     }
-    // Synthesize chronological parts for legacy messages if not present
     if (!msg.parts || msg.parts.length === 0) {
-      const parts: ChatMessagePart[] = [];
-      if (msg.reasoning) {
-        parts.push({
-          type: 'reasoning',
-          text: msg.reasoning,
-          isComplete: true
-        });
-      }
-      if (msg.toolInvocations && msg.toolInvocations.length > 0) {
-        for (const inv of msg.toolInvocations) {
-          parts.push({ type: 'tool', invocation: inv });
-        }
-      }
-      if (msg.content) {
-        parts.push({ type: 'text', text: msg.content });
-      }
-      msg.parts = parts;
+      msg.parts = legacyMessageParts(msg);
     }
   }
+}
+
+export function legacyMessageParts(msg: ChatMessage): ChatMessagePart[] {
+  const parts: ChatMessagePart[] = [];
+  if (msg.reasoning) {
+    parts.push({ type: 'reasoning', text: msg.reasoning, isComplete: true });
+  }
+  for (const inv of msg.toolInvocations ?? []) {
+    parts.push({ type: 'tool', invocation: inv });
+  }
+  if (msg.content) {
+    parts.push({ type: 'text', text: msg.content });
+  }
+  return parts;
 }
 
 export function limitChatContext<T extends { role: string; content: unknown }>(

@@ -3,13 +3,11 @@ import { shallowRef } from 'vue';
 import { UserCog } from '@lucide/vue';
 import {
   Select,
-  SelectContent,
-  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
-import { useOverlayLayer } from '@/composables/useOverlayLayer';
+import CompactSelectMenu from '@/components/common/CompactSelectMenu.vue';
 import { useAiStore } from '@/stores/aiStore';
 
 const props = withDefaults(
@@ -26,7 +24,6 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 const INHERIT_VALUE = '__inherit__';
 const aiStore = useAiStore();
 const menuOpen = shallowRef(false);
-const { style: overlayStyle } = useOverlayLayer(menuOpen);
 
 function select(value: unknown) {
   if (typeof value !== 'string') return;
@@ -55,29 +52,18 @@ function select(value: unknown) {
         <SelectValue placeholder="Select profile" />
       </span>
     </SelectTrigger>
-    <Teleport defer to="#app-content">
-      <div
-        v-if="menuOpen"
-        class="absolute inset-0 z-50"
-        :style="overlayStyle"
-        @pointerdown.prevent.stop="menuOpen = false"
-        @wheel.prevent.stop
-      />
-    </Teleport>
-    <SelectContent class="z-50" :style="overlayStyle">
-      <SelectGroup class="max-h-40 overflow-y-auto">
-        <SelectItem v-if="inheritLabel" :value="INHERIT_VALUE" class="text-xs">
-          {{ inheritLabel }}
-        </SelectItem>
-        <SelectItem
-          v-for="profile in aiStore.config.profiles"
-          :key="profile.id"
-          :value="profile.id"
-          class="text-xs"
-        >
-          {{ profile.name }}
-        </SelectItem>
-      </SelectGroup>
-    </SelectContent>
+    <CompactSelectMenu v-model:open="menuOpen">
+      <SelectItem v-if="inheritLabel" :value="INHERIT_VALUE" class="text-xs">
+        {{ inheritLabel }}
+      </SelectItem>
+      <SelectItem
+        v-for="profile in aiStore.config.profiles"
+        :key="profile.id"
+        :value="profile.id"
+        class="text-xs"
+      >
+        {{ profile.name }}
+      </SelectItem>
+    </CompactSelectMenu>
   </Select>
 </template>

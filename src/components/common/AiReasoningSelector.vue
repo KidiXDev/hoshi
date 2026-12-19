@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import {
   Select,
-  SelectContent,
-  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue
@@ -11,7 +9,7 @@ import { Brain } from '@lucide/vue';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { REASONING_EFFORTS } from '@/services/aiService';
 import { useAiStore } from '@/stores/aiStore';
-import { useOverlayLayer } from '@/composables/useOverlayLayer';
+import CompactSelectMenu from '@/components/common/CompactSelectMenu.vue';
 import { computed, shallowRef } from 'vue';
 
 const props = defineProps<{
@@ -22,7 +20,6 @@ const props = defineProps<{
 }>();
 const aiStore = useAiStore();
 const menuOpen = shallowRef(false);
-const { style: overlayStyle } = useOverlayLayer(menuOpen);
 const profile = computed(
   () =>
     aiStore.config.profiles.find((p) => p.id === props.profileId) ??
@@ -56,31 +53,20 @@ const profile = computed(
           <SelectValue placeholder="Default" />
         </span>
       </SelectTrigger>
-      <Teleport defer to="#app-content">
-        <div
-          v-if="menuOpen"
-          class="absolute inset-0 z-50"
-          :style="overlayStyle"
-          @pointerdown.prevent.stop="menuOpen = false"
-          @wheel.prevent.stop
-        />
-      </Teleport>
-      <SelectContent class="z-50" :style="overlayStyle">
-        <SelectGroup class="max-h-40 overflow-y-auto">
-          <SelectItem
-            v-for="effort in REASONING_EFFORTS"
-            :key="effort"
-            :value="effort"
-            class="text-xs"
-          >
-            {{
-              effort === 'xhigh'
-                ? 'Extra High'
-                : effort.charAt(0).toUpperCase() + effort.slice(1)
-            }}
-          </SelectItem>
-        </SelectGroup>
-      </SelectContent>
+      <CompactSelectMenu v-model:open="menuOpen">
+        <SelectItem
+          v-for="effort in REASONING_EFFORTS"
+          :key="effort"
+          :value="effort"
+          class="text-xs"
+        >
+          {{
+            effort === 'xhigh'
+              ? 'Extra High'
+              : effort.charAt(0).toUpperCase() + effort.slice(1)
+          }}
+        </SelectItem>
+      </CompactSelectMenu>
     </Select>
   </Field>
 </template>

@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/message-scroller';
 import { useAiStore } from '@/stores/aiStore';
 import type { ChatMessage, ChatMessagePart } from '@/types/ai';
+import { legacyMessageParts } from '@/utils/aiHistory';
 import { formatRelativeTime } from '@/utils/formatters';
 import { describeSearchActivity } from '@/utils/searchActivity';
 
@@ -42,22 +43,7 @@ function isThoughtExpanded(id: string): boolean {
   return !!expandedThoughts.value[id];
 }
 function getChronologicalParts(msg: ChatMessage): ChatMessagePart[] {
-  let parts: ChatMessagePart[] = [];
-  if (msg.parts && msg.parts.length > 0) {
-    parts = msg.parts;
-  } else {
-    if (msg.reasoning) {
-      parts.push({ type: 'reasoning', text: msg.reasoning, isComplete: true });
-    }
-    if (msg.toolInvocations && msg.toolInvocations.length > 0) {
-      for (const inv of msg.toolInvocations) {
-        parts.push({ type: 'tool', invocation: inv });
-      }
-    }
-    if (msg.content) {
-      parts.push({ type: 'text', text: msg.content });
-    }
-  }
+  const parts = msg.parts?.length ? msg.parts : legacyMessageParts(msg);
   return parts.filter((part) => {
     if (part.type === 'text' && !part.text?.trim()) return false;
     if (part.type === 'reasoning' && !part.text?.trim() && part.isComplete)
