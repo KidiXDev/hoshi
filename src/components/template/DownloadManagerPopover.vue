@@ -23,13 +23,13 @@ import {
 import { Progress } from '@/components/ui/progress';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import DownloadEntry from './DownloadEntry.vue';
 import DownloadUrlForm from './DownloadUrlForm.vue';
 import { formatFileSize, formatShortDate } from '@/utils/formatters';
 import { useDownloadStore } from '@/stores/downloadStore';
 import { useLauncherStore } from '@/stores/launcherStore';
 import { loadAppData } from '@/services/appStorage';
 import type { DownloadRecord } from '@/services/downloadManager';
-import { isVideoMedia } from '@/services/civitai';
 
 const downloadStore = useDownloadStore();
 const launcherStore = useLauncherStore();
@@ -183,92 +183,54 @@ async function handleRedownload(item: DownloadRecord) {
 
           <ScrollArea v-else class="min-h-0 flex-1">
             <div class="divide-border divide-y">
-              <div
+              <DownloadEntry
                 v-for="item in activeDownloads"
                 :key="item.gid"
-                class="flex gap-3 px-4 py-3"
+                :item="item"
               >
-                <div
-                  class="bg-muted flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md"
-                >
-                  <video
-                    v-if="
-                      item.previewUrl && isVideoMedia({ url: item.previewUrl })
-                    "
-                    :src="item.previewUrl"
-                    autoplay
-                    loop
-                    muted
-                    playsinline
-                    class="pointer-events-none h-full w-full object-cover"
-                  />
-                  <img
-                    v-else-if="item.previewUrl"
-                    :src="item.previewUrl"
-                    :alt="item.name"
-                    class="h-full w-full object-cover"
-                  />
-                  <Download v-else class="text-muted-foreground h-5 w-5" />
-                </div>
-
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0">
-                      <p
-                        class="truncate text-xs font-semibold"
-                        :title="item.name"
-                      >
-                        {{ item.name }}
-                      </p>
-                      <p class="text-muted-foreground truncate text-xs">
-                        {{ item.modelType }} · {{ item.baseModel }}
-                      </p>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-1">
-                      <Button
-                        v-if="
-                          item.status === 'active' || item.status === 'waiting'
-                        "
-                        variant="ghost"
-                        size="iconSm"
-                        title="Pause download"
-                        @click="downloadStore.pause(item.gid)"
-                      >
-                        <Pause class="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        v-else-if="item.status === 'paused'"
-                        variant="ghost"
-                        size="iconSm"
-                        title="Resume download"
-                        @click="downloadStore.resume(item.gid)"
-                      >
-                        <Play class="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="iconSm"
-                        title="Cancel and clean up download"
-                        @click="downloadStore.cancel(item.gid)"
-                      >
-                        <X class="text-destructive h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  <Progress :model-value="percent(item)" class="mt-2 h-1.5" />
-                  <div
-                    class="text-muted-foreground mt-1.5 flex justify-between text-xs"
+                <template #fallback>
+                  <Download class="text-muted-foreground h-5 w-5" />
+                </template>
+                <template #actions>
+                  <Button
+                    v-if="item.status === 'active' || item.status === 'waiting'"
+                    variant="ghost"
+                    size="iconSm"
+                    title="Pause download"
+                    @click="downloadStore.pause(item.gid)"
                   >
-                    <span>{{ statusLabel(item) }}</span>
-                    <span v-if="item.totalLength">
-                      {{ formatFileSize(item.completedLength) }} /
-                      {{ formatFileSize(item.totalLength) }}
-                    </span>
-                    <span v-else>{{ formatShortDate(item.createdAt) }}</span>
-                  </div>
+                    <Pause class="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    v-else-if="item.status === 'paused'"
+                    variant="ghost"
+                    size="iconSm"
+                    title="Resume download"
+                    @click="downloadStore.resume(item.gid)"
+                  >
+                    <Play class="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="iconSm"
+                    title="Cancel and clean up download"
+                    @click="downloadStore.cancel(item.gid)"
+                  >
+                    <X class="text-destructive h-3.5 w-3.5" />
+                  </Button>
+                </template>
+                <Progress :model-value="percent(item)" class="mt-2 h-1.5" />
+                <div
+                  class="text-muted-foreground mt-1.5 flex justify-between text-xs"
+                >
+                  <span>{{ statusLabel(item) }}</span>
+                  <span v-if="item.totalLength">
+                    {{ formatFileSize(item.completedLength) }} /
+                    {{ formatFileSize(item.totalLength) }}
+                  </span>
+                  <span v-else>{{ formatShortDate(item.createdAt) }}</span>
                 </div>
-              </div>
+              </DownloadEntry>
             </div>
           </ScrollArea>
         </TabsContent>
@@ -304,38 +266,17 @@ async function handleRedownload(item: DownloadRecord) {
 
             <ScrollArea class="min-h-0 flex-1">
               <div class="divide-border divide-y">
-                <div
+                <DownloadEntry
                   v-for="item in historyDownloads"
                   :key="item.gid"
-                  class="flex gap-3 px-4 py-3"
+                  :item="item"
+                  :dimmed="
+                    item.status === 'complete' && item.fileExists === false
+                  "
                 >
-                  <div
-                    class="bg-muted relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md"
-                    :class="{
-                      'opacity-60':
-                        item.status === 'complete' && item.fileExists === false
-                    }"
-                  >
-                    <video
-                      v-if="
-                        item.previewUrl &&
-                        isVideoMedia({ url: item.previewUrl })
-                      "
-                      :src="item.previewUrl"
-                      autoplay
-                      loop
-                      muted
-                      playsinline
-                      class="pointer-events-none h-full w-full object-cover"
-                    />
-                    <img
-                      v-else-if="item.previewUrl"
-                      :src="item.previewUrl"
-                      :alt="item.name"
-                      class="h-full w-full object-cover"
-                    />
+                  <template #fallback>
                     <CheckCircle2
-                      v-else-if="
+                      v-if="
                         item.status === 'complete' && item.fileExists !== false
                       "
                       class="h-5 w-5 text-emerald-500"
@@ -351,111 +292,86 @@ async function handleRedownload(item: DownloadRecord) {
                       class="text-destructive h-5 w-5"
                     />
                     <Download v-else class="text-muted-foreground h-5 w-5" />
-                  </div>
-
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-start justify-between gap-2">
-                      <div class="min-w-0">
-                        <p
-                          class="truncate text-xs font-semibold"
-                          :title="item.name"
-                        >
-                          {{ item.name }}
-                        </p>
-                        <p class="text-muted-foreground truncate text-xs">
-                          {{ item.modelType }} · {{ item.baseModel }}
-                        </p>
-                      </div>
-
-                      <!-- Action buttons -->
-                      <div class="flex shrink-0 items-center gap-1.5">
-                        <!-- Show in folder if file exists -->
-                        <Button
-                          v-if="
-                            item.status === 'complete' &&
-                            item.fileExists !== false
-                          "
-                          variant="ghost"
-                          size="iconSm"
-                          title="Show downloaded model in folder"
-                          @click="
-                            invoke('show_in_folder', { path: item.modelPath })
-                          "
-                        >
-                          <FolderOpen class="h-3.5 w-3.5" />
-                        </Button>
-
-                        <!-- Re-download button if error -->
-                        <Button
-                          v-else-if="item.status === 'error'"
-                          variant="outline"
-                          size="sm"
-                          class="h-7 cursor-pointer gap-1 px-2 text-xs font-medium"
-                          :disabled="reDownloadingGids.has(item.gid)"
-                          title="Retry download"
-                          @click="handleRedownload(item)"
-                        >
-                          <Loader2
-                            v-if="reDownloadingGids.has(item.gid)"
-                            class="h-3.5 w-3.5 animate-spin"
-                          />
-                          <Download v-else class="h-3.5 w-3.5" />
-                          <span>Retry</span>
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="iconSm"
-                          title="Delete from download history"
-                          aria-label="Delete from download history"
-                          :disabled="reDownloadingGids.has(item.gid)"
-                          @click="downloadStore.clearHistory(item.gid)"
-                        >
-                          <Trash2 class="text-destructive h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-
-                    <div
-                      class="mt-1.5 flex items-center justify-between text-xs"
+                  </template>
+                  <template #actions>
+                    <!-- Show in folder if file exists -->
+                    <Button
+                      v-if="
+                        item.status === 'complete' && item.fileExists !== false
+                      "
+                      variant="ghost"
+                      size="iconSm"
+                      title="Show downloaded model in folder"
+                      @click="
+                        invoke('show_in_folder', { path: item.modelPath })
+                      "
                     >
-                      <div class="flex items-center gap-1.5">
-                        <!-- Deleted status badge with clear contrast -->
-                        <Badge
-                          v-if="
-                            item.status === 'complete' &&
-                            item.fileExists === false
-                          "
-                          class="border-0 bg-red-600 px-1.5 py-0 text-xs font-semibold text-white hover:bg-red-600"
-                        >
-                          Deleted
-                        </Badge>
-                        <span
-                          v-else
-                          :class="{
-                            'text-emerald-500': item.status === 'complete',
-                            'text-destructive': item.status === 'error',
-                            'text-muted-foreground': ![
-                              'complete',
-                              'error'
-                            ].includes(item.status)
-                          }"
-                        >
-                          {{ statusLabel(item) }}
-                        </span>
-                      </div>
+                      <FolderOpen class="h-3.5 w-3.5" />
+                    </Button>
 
-                      <span
-                        v-if="item.totalLength"
-                        class="text-muted-foreground"
+                    <!-- Re-download button if error -->
+                    <Button
+                      v-else-if="item.status === 'error'"
+                      variant="outline"
+                      size="sm"
+                      class="h-7 cursor-pointer gap-1 px-2 text-xs font-medium"
+                      :disabled="reDownloadingGids.has(item.gid)"
+                      title="Retry download"
+                      @click="handleRedownload(item)"
+                    >
+                      <Loader2
+                        v-if="reDownloadingGids.has(item.gid)"
+                        class="h-3.5 w-3.5 animate-spin"
+                      />
+                      <Download v-else class="h-3.5 w-3.5" />
+                      <span>Retry</span>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      title="Delete from download history"
+                      aria-label="Delete from download history"
+                      :disabled="reDownloadingGids.has(item.gid)"
+                      @click="downloadStore.clearHistory(item.gid)"
+                    >
+                      <Trash2 class="text-destructive h-3.5 w-3.5" />
+                    </Button>
+                  </template>
+                  <div class="mt-1.5 flex items-center justify-between text-xs">
+                    <div class="flex items-center gap-1.5">
+                      <!-- Deleted status badge with clear contrast -->
+                      <Badge
+                        v-if="
+                          item.status === 'complete' &&
+                          item.fileExists === false
+                        "
+                        class="border-0 bg-red-600 px-1.5 py-0 text-xs font-semibold text-white hover:bg-red-600"
                       >
-                        {{ formatFileSize(item.totalLength) }}
+                        Deleted
+                      </Badge>
+                      <span
+                        v-else
+                        :class="{
+                          'text-emerald-500': item.status === 'complete',
+                          'text-destructive': item.status === 'error',
+                          'text-muted-foreground': ![
+                            'complete',
+                            'error'
+                          ].includes(item.status)
+                        }"
+                      >
+                        {{ statusLabel(item) }}
                       </span>
-                      <span v-else class="text-muted-foreground">{{
-                        formatShortDate(item.createdAt)
-                      }}</span>
                     </div>
+
+                    <span v-if="item.totalLength" class="text-muted-foreground">
+                      {{ formatFileSize(item.totalLength) }}
+                    </span>
+                    <span v-else class="text-muted-foreground">{{
+                      formatShortDate(item.createdAt)
+                    }}</span>
                   </div>
-                </div>
+                </DownloadEntry>
               </div>
             </ScrollArea>
           </template>
