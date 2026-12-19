@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/components/ui/**/*.{ts,vue}"],
+  "project": ["src/**/*.{ts,vue,css}"],
+  "ignore": ["src/components/ui/**"],
+  "ignoreUnresolved": ["../../scripts/app.js"]
+}

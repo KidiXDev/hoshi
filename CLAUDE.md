@@ -22,6 +22,8 @@ bun run dev                             # vite only, so Tauri `invoke` calls fai
 bun run lint                            # oxlint (src/components/ui/** is ignored)
 bun run typecheck                       # vue-tsc --noEmit, the preferred routine validation
 bun run format                          # oxfmt
+bun run knip                            # unused files, exports and dependencies (shadcn ui/** counts as entry)
+bun run dup                             # jscpd duplicate code check (fails on any clone)
 bun run test                            # vitest run over every src/**/*.test.ts (NOT `bun test`, which is Bun's own runner)
 bun run test src/services/workflowBuilder.test.ts   # single file
 bun run test:watch                      # vitest watch mode
