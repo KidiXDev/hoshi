@@ -18,6 +18,10 @@ import { Switch } from '@/components/ui/switch';
 import EditableNumberBadge from '../common/EditableNumberBadge.vue';
 import LoraPresetDialog from '../common/LoraPresetDialog.vue';
 import ModelGridSelectorDialog from '../common/ModelGridSelectorDialog.vue';
+import ModelHoverPreview, {
+  anchorHoverPreview,
+  type HoverPreview
+} from '../common/ModelHoverPreview.vue';
 import LoraTriggerWords from './LoraTriggerWords.vue';
 import { appendPromptTerms, removePromptTerm } from '../../utils/promptTools';
 import { useComfyStore } from '../../stores/comfyStore';
@@ -90,20 +94,11 @@ function getLoraPreviewUrl(name: string, res = 200): string {
   return comfyStore.modelPreviewUrl('loras', name, res);
 }
 
-// Floating preview on thumbnail hover — same geometry as SearchableSelect
-const PREVIEW_W = 180;
-const PREVIEW_H = 240;
-const hovered = ref<{ name: string; x: number; y: number } | null>(null);
+const hovered = ref<HoverPreview | null>(null);
 
 function showPreview(name: string, event: PointerEvent) {
   if (failedPreviewUrls.value.has(getLoraPreviewUrl(name))) return;
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const fitsRight = rect.right + 8 + PREVIEW_W <= window.innerWidth;
-  hovered.value = {
-    name,
-    x: fitsRight ? rect.right + 8 : rect.left - 8 - PREVIEW_W,
-    y: Math.min(rect.top, window.innerHeight - PREVIEW_H - 8)
-  };
+  hovered.value = anchorHoverPreview(name, getLoraPreviewUrl(name, 300), event);
 }
 </script>
 
@@ -371,26 +366,6 @@ function showPreview(name: string, event: PointerEvent) {
       @select="handleLoraSelect"
     />
 
-    <!-- Floating hover preview -->
-    <Teleport defer to="#app-content">
-      <div
-        v-if="hovered"
-        class="border-border bg-popover pointer-events-none fixed z-60 overflow-hidden rounded-md border shadow-lg"
-        :style="{
-          left: `${hovered.x}px`,
-          top: `${hovered.y}px`,
-          width: `${PREVIEW_W}px`,
-          height: `${PREVIEW_H}px`
-        }"
-      >
-        <img
-          :key="hovered.name"
-          :src="getLoraPreviewUrl(hovered.name, 300)"
-          :alt="hovered.name"
-          decoding="async"
-          class="h-full w-full object-cover"
-        />
-      </div>
-    </Teleport>
+    <ModelHoverPreview :preview="hovered" />
   </div>
 </template>
