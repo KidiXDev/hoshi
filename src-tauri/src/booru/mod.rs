@@ -24,6 +24,8 @@ use tauri::{AppHandle, Manager};
 const CATEGORY_ORDER: [&str; 5] = ["artist", "copyright", "character", "general", "meta"];
 const STATIC_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
 const MAX_MEDIA_BYTES: u64 = 100 * 1024 * 1024;
+const THUMBNAIL_MAX_SIDE: u32 = 900;
+const THUMBNAIL_QUALITY: u8 = 85;
 const MAX_CACHED_MEDIA_BYTES: usize = 64 * 1024 * 1024;
 const SEARCH_TTL_SECONDS: u64 = 300;
 const QUERY_TTL_SECONDS: u64 = 86_400;
@@ -1390,7 +1392,31 @@ pub fn handle_media_uri(app: &AppHandle, uri: &str) -> Result<(Vec<u8>, String),
         .to_string();
     let url = params.get("url").ok_or("missing media URL")?.to_string();
     provider(&source)?.validate_media_url(&url)?;
-    if let Some(cached) = read_media_cache(app, &url) {
+    if !params.contains_key("thumb") {
+        return load_media(app, &source, &url);
+    }
+    let thumbnail_key = format!("{url}#thumb");
+    if let Some(cached) = read_media_cache(app, &thumbnail_key) {
+        return Ok(cached);
+    }
+    let (bytes, content_type) = load_media(app, &source, &url)?;
+    if content_type == "image/gif" {
+        return Ok((bytes, content_type));
+    }
+    match crate::image_gallery::shrink_to_jpeg(&bytes, THUMBNAIL_MAX_SIDE, THUMBNAIL_QUALITY) {
+        Some(thumbnail) => store_media(
+            app,
+            &settings(app)?,
+            &thumbnail_key,
+            "image/jpeg".into(),
+            thumbnail,
+        ),
+        None => Ok((bytes, content_type)),
+    }
+}
+
+fn load_media(app: &AppHandle, source: &str, url: &str) -> Result<(Vec<u8>, String), String> {
+    if let Some(cached) = read_media_cache(app, url) {
         return Ok(cached);
     }
 
@@ -1399,16 +1425,16 @@ pub fn handle_media_uri(app: &AppHandle, uri: &str) -> Result<(Vec<u8>, String),
             .get_or_init(|| Mutex::new(HashMap::new()))
             .lock()
             .map_err(|e| e.to_string())?;
-        if let Some(shared) = inflight.get(&url) {
+        if let Some(shared) = inflight.get(url) {
             (shared.clone(), false)
         } else {
             let shared = Arc::new((Mutex::new(DownloadState::default()), Condvar::new()));
-            inflight.insert(url.clone(), shared.clone());
+            inflight.insert(url.into(), shared.clone());
             (shared, true)
         }
     };
     if owner {
-        let result = download_media(app, &source, &url);
+        let result = download_media(app, source, url);
         let (lock, wake) = &*shared;
         if let Ok(mut state) = lock.lock() {
             state.result = Some(result.clone());
@@ -1416,7 +1442,7 @@ pub fn handle_media_uri(app: &AppHandle, uri: &str) -> Result<(Vec<u8>, String),
             wake.notify_all();
         }
         if let Ok(mut inflight) = MEDIA_INFLIGHT.get().unwrap().lock() {
-            inflight.remove(&url);
+            inflight.remove(url);
         }
         result
     } else {

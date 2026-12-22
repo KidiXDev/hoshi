@@ -18,7 +18,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger
 } from '@/components/ui/context-menu';
-import { getBooruMediaUrl, type BooruPost } from '@/services/booruGallery';
+import { getBooruThumbnailUrl, type BooruPost } from '@/services/booruGallery';
 import type { PositionedBox } from '@/utils/booruGridLayout';
 import { ratingColorClass } from '@/utils/booruPresentation';
 
@@ -47,7 +47,7 @@ const activeSrc = computed(() => {
   const primary = props.post.previewUrl || props.post.sampleUrl;
   const fallback = props.post.sampleUrl || props.post.previewUrl;
   const rawUrl = useSampleFallback.value ? fallback : primary;
-  const base = getBooruMediaUrl(props.post.source, rawUrl);
+  const base = getBooruThumbnailUrl(props.post.source, rawUrl);
   return retryNonce.value > 0 ? `${base}&retry=${retryNonce.value}` : base;
 });
 
@@ -144,6 +144,7 @@ onMounted(() => {
           ref="imgEl"
           :src="activeSrc"
           :alt="`${post.source} post ${post.postId}`"
+          decoding="async"
           class="block h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           @load="handleImgLoad"
           @error="handleImgError"

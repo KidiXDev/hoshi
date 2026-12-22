@@ -381,6 +381,20 @@ pub(crate) fn encode_jpeg_thumbnail(path: &Path, max: u32, quality: u8) -> Optio
     with_encode_slot(|| encode_jpeg(path, max, quality))
 }
 
+/// `None` when the image already fits in `max` or cannot be decoded.
+pub(crate) fn shrink_to_jpeg(bytes: &[u8], max: u32, quality: u8) -> Option<Vec<u8>> {
+    let reader = || {
+        image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+    };
+    let (width, height) = reader()?.into_dimensions().ok()?;
+    if width.max(height) <= max {
+        return None;
+    }
+    with_encode_slot(|| encode_decoded(reader()?.decode().ok()?, max, quality))
+}
+
 fn encode_jpeg(path: &Path, max: u32, quality: u8) -> Option<Vec<u8>> {
     // Sniff the real format: preview files written by other tools are often
     // JPEG bytes saved as `.png`. Flatten to RGB since JPEG has no alpha.
@@ -390,6 +404,10 @@ fn encode_jpeg(path: &Path, max: u32, quality: u8) -> Option<Vec<u8>> {
         .ok()?
         .decode()
         .ok()?;
+    encode_decoded(decoded, max, quality)
+}
+
+fn encode_decoded(decoded: image::DynamicImage, max: u32, quality: u8) -> Option<Vec<u8>> {
     let thumbnail = decoded.thumbnail(max, max).to_rgb8();
     let mut bytes = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
@@ -1163,6 +1181,22 @@ mod tests {
         assert_eq!(metadata.negative_prompt, "bad hands");
         assert_eq!(metadata.sampler, "euler");
         assert_eq!(metadata.seed, "42");
+    }
+
+    #[test]
+    fn shrinks_only_images_larger_than_the_limit() {
+        let png = |width, height| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbImage::new(width, height)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let shrunk = shrink_to_jpeg(&png(300, 600), 200, 85).unwrap();
+        let shrunk = image::load_from_memory(&shrunk).unwrap();
+        assert_eq!((shrunk.width(), shrunk.height()), (100, 200));
+        assert!(shrink_to_jpeg(&png(200, 100), 200, 85).is_none());
+        assert!(shrink_to_jpeg(b"not an image", 200, 85).is_none());
     }
 
     #[test]

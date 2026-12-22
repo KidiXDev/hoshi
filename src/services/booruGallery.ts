@@ -113,6 +113,10 @@ export function getBooruMediaUrl(source: string, url: string) {
   );
 }
 
+export function getBooruThumbnailUrl(source: string, url: string) {
+  return `${getBooruMediaUrl(source, url)}&thumb=1`;
+}
+
 export function fetchBooruSettings() {
   return invoke<BooruSettings>('booru_settings_get');
 }
