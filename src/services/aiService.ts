@@ -67,7 +67,8 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   mossCustomSystemPrompt: '',
   mossEnhancerSystemPrompt: '',
   enhancerUsesAssistantInstruction: false,
-  autoApply: false
+  autoApply: false,
+  aiNormalization: false
 };
 
 type InstructionKey = Extract<

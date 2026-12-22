@@ -80,9 +80,11 @@ import {
   getGalleryCacheStats,
   type GalleryCacheStats
 } from '../services/imageGallery';
+import { DEFAULT_AI_CONFIG } from '../services/aiService';
 import { TagAutocomplete } from '../services/tagAutocomplete';
 import { Wildcards } from '../services/wildcards';
 import { WordAutocomplete } from '../services/wordAutocomplete';
+import { useAiStore } from '../stores/aiStore';
 import { useComfyStore } from '../stores/comfyStore';
 import { useGalleryCacheStore } from '../stores/galleryCacheStore';
 import {
@@ -100,6 +102,7 @@ import SettingsSwitchRow from '@/components/layout/SettingsSwitchRow.vue';
 
 const launcherStore = useLauncherStore();
 const comfyStore = useComfyStore();
+const aiStore = useAiStore();
 
 const COMFYUI_URL_PLACEHOLDER = 'http://127.0.0.1:8188';
 const CIVITAI_ACCOUNT_URL = 'https://civitai.com/user/account';
@@ -148,6 +151,14 @@ const wordAutocompleteEnabled = ref(
   launcherStore.config.wordAutocompleteEnabled
 );
 const promptEditorMode = ref(launcherStore.config.promptEditorMode);
+const aiNormalization = computed({
+  get: () => aiStore.config.aiNormalization,
+  set: (enabled) => {
+    aiStore.config.aiNormalization = enabled;
+    void aiStore.saveConfig();
+    showSaved();
+  }
+});
 const WORDFREQ_DATA_URL =
   'https://github.com/rspeer/wordfreq/tree/master/wordfreq/data';
 const wordListStatus = ref<{ ok: boolean; message: string } | null>(null);
@@ -449,6 +460,7 @@ function handleResetDefaults() {
   wordAutocompleteEnabled.value =
     DEFAULT_LAUNCHER_CONFIG.wordAutocompleteEnabled;
   promptEditorMode.value = DEFAULT_LAUNCHER_CONFIG.promptEditorMode;
+  aiNormalization.value = DEFAULT_AI_CONFIG.aiNormalization;
   civitaiApiKey.value = '';
   civitaiNsfw.value = false;
 }
@@ -1566,6 +1578,12 @@ void loadCacheStats();
                   v-model="promptEditorMode"
                   label="Prompt editor mode"
                   description="Show the prompt fields on the generation page as a text editor with line numbers."
+                />
+                <SettingsSwitchRow
+                  v-model="aiNormalization"
+                  label="AI Normalization"
+                  badge="Beta"
+                  description="Send the current prompts, model and canvas to the AI assistant with every message, so it no longer has to inspect them first."
                 />
               </div>
             </SettingsSection>

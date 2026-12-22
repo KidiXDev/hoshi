@@ -45,6 +45,7 @@ export interface AiConfig {
   mossEnhancerSystemPrompt?: string;
   enhancerUsesAssistantInstruction?: boolean;
   autoApply: boolean;
+  aiNormalization: boolean;
 }
 
 interface OpenRouterModelArchitecture {

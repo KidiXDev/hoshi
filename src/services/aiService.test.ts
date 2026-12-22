@@ -132,6 +132,17 @@ describe('normalizeAiConfig', () => {
     expect(config).not.toHaveProperty('apiKey');
   });
 
+  it('keeps AI Normalization off for configs saved without it', () => {
+    expect(DEFAULT_AI_CONFIG.aiNormalization).toBe(false);
+    expect(normalizeAiConfig({ autoApply: true }).aiNormalization).toBe(false);
+  });
+
+  it('restores a saved AI Normalization choice', () => {
+    expect(normalizeAiConfig({ aiNormalization: true }).aiNormalization).toBe(
+      true
+    );
+  });
+
   it('falls back to the first profile when the active one is missing', () => {
     const config = normalizeAiConfig({
       profiles: [{ ...DEFAULT_AI_PROFILE, id: 'local' }],

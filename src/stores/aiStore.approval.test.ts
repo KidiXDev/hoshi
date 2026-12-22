@@ -120,9 +120,11 @@ async function awaitingApproval(
   toolName: StudioTool,
   request: string,
   prompt = 'updated',
-  profile: WorkflowState['profile'] = 'anima'
+  profile: WorkflowState['profile'] = 'anima',
+  aiNormalization = false
 ) {
   const setup = await studio();
+  setup.store.config.aiNormalization = aiNormalization;
   setup.workflow.profile = profile;
   const model = modelCalling(toolName, prompt);
   const running = setup.store.sendMessage(request);
@@ -347,4 +349,43 @@ describe('Auto Apply', () => {
       );
     }
   );
+});
+
+async function toolResultAfter(
+  act: (
+    setup: Awaited<ReturnType<typeof awaitingApproval>>
+  ) => void | Promise<void>
+) {
+  const setup = await awaitingApproval(
+    'inject_positive_prompt',
+    'Edit the prompt',
+    'updated',
+    'anima',
+    true
+  );
+  await act(setup);
+  await setup.running;
+  const { prompt } = setup.model.doStreamCalls[1] ?? {};
+  return JSON.stringify(prompt?.at(-1));
+}
+
+describe('AI Normalization studio results', () => {
+  it('gives the model the studio state after an applied edit', async () => {
+    const result = await toolResultAfter(({ store, reply, workflow }) => {
+      workflow.negativePrompt = 'typed while waiting';
+      store.applyToolInvocation(reply.id, 'approval');
+    });
+
+    expect(result).toContain('"positivePrompt":"updated"');
+    expect(result).toContain('"negativePrompt":"typed while waiting"');
+  });
+
+  it('gives the model the unchanged studio state after a declined edit', async () => {
+    const result = await toolResultAfter(({ store, reply }) => {
+      store.rejectToolInvocation(reply.id, 'approval');
+    });
+
+    expect(result).toContain('rejected_by_user');
+    expect(result).toContain('"positivePrompt":"original"');
+  });
 });

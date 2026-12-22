@@ -4,7 +4,9 @@ import { computed, reactive, ref } from 'vue';
 import { z } from 'zod';
 import {
   buildAssistantSystemPrompt,
-  buildPromptStudioContext
+  buildNormalizedAssistantSystemPrompt,
+  buildPromptStudioContext,
+  withStudioState
 } from '../data/aiPrompts';
 import {
   createAiProfile,
@@ -517,11 +519,33 @@ export const useAiStore = defineStore('ai', () => {
         profile.selectedModel,
         selectedModelInfo.value
       );
-      const systemPrompt = buildAssistantSystemPrompt(
-        profileInstructions(config.value, workflowStore.profile).assistant,
-        workflowStore.profile,
-        buildPromptStudioContext(workflowStore)
-      );
+      const isNormalized = config.value.aiNormalization;
+      const isMoss = workflowStore.profile === 'moss';
+      const instructions = profileInstructions(
+        config.value,
+        workflowStore.profile
+      ).assistant;
+      const systemPrompt = isNormalized
+        ? buildNormalizedAssistantSystemPrompt(
+            instructions,
+            workflowStore.profile
+          )
+        : buildAssistantSystemPrompt(
+            instructions,
+            workflowStore.profile,
+            buildPromptStudioContext(workflowStore)
+          );
+      const readStudioState = () => {
+        const layout = isMoss ? mossLayoutToDraft(workflowStore) : null;
+        return {
+          ...buildPromptStudioContext(workflowStore),
+          positivePrompt: workflowStore.positivePrompt || '',
+          negativePrompt: workflowStore.negativePrompt || '',
+          ...(layout ? { layout } : {})
+        };
+      };
+      const updatedStudioState = () =>
+        isNormalized ? { studioState: readStudioState() } : {};
 
       const getOrCreateInvocation = (
         id: string,
@@ -551,9 +575,15 @@ export const useAiStore = defineStore('ai', () => {
       };
       let approvalTail = Promise.resolve();
 
+      const requestMessages = session.messages.slice(0, -1);
+      if (isNormalized)
+        requestMessages[requestMessages.length - 1] = {
+          ...userMsg,
+          content: withStudioState(text, readStudioState())
+        };
       const coreMessages = await inlineChatImages(
         toModelMessages(
-          session.messages.slice(0, -1),
+          requestMessages,
           supportsVision(selectedModelInfo.value)
         )
       );
@@ -611,7 +641,8 @@ export const useAiStore = defineStore('ai', () => {
             return {
               status: 'rejected_by_user',
               note: decision.note || '',
-              applied: false
+              applied: false,
+              ...updatedStudioState()
             };
           }
           if (name !== 'queue_generation' && typeof input.prompt !== 'string')
@@ -638,19 +669,22 @@ export const useAiStore = defineStore('ai', () => {
               : name === 'queue_generation'
                 ? 'rejected'
                 : 'applied';
-            if (!promptId) return { status: 'generation_failed' };
+            if (!promptId)
+              return { status: 'generation_failed', ...updatedStudioState() };
             const image = await comfyStore.waitForGeneration(promptId, signal);
             return {
               status: 'generation_completed',
               prompt: input.prompt,
-              image
+              image,
+              ...updatedStudioState()
             };
           }
           return {
             status: 'applied',
-            prompt: input.prompt,
+            ...(isNormalized ? {} : { prompt: input.prompt }),
             message:
-              'The prompt is applied and already displayed in the injection card. Confirm briefly without repeating the prompt. This has not generated an image; continue to generation only if the user requested it.'
+              'The prompt is applied and already displayed in the injection card. Confirm briefly without repeating the prompt. This has not generated an image; continue to generation only if the user requested it.',
+            ...updatedStudioState()
           };
         } catch (error) {
           if (
@@ -667,28 +701,21 @@ export const useAiStore = defineStore('ai', () => {
         }
       };
 
-      const isMoss = workflowStore.profile === 'moss';
-      const tools = {
+      const inspectTool = {
         inspect_current_prompt: tool({
           description: isMoss
             ? 'Inspect the currently active positive and negative prompts in the studio. An active layout is returned as a Layout draft.'
             : 'Inspect the currently active positive and negative prompts in the studio.',
           inputSchema: z.object({}),
-          execute: async () => {
-            const layout = isMoss ? mossLayoutToDraft(workflowStore) : null;
-            return {
-              ...buildPromptStudioContext(workflowStore),
-              positivePrompt: workflowStore.positivePrompt || '',
-              negativePrompt: workflowStore.negativePrompt || '',
-              ...(layout ? { layout } : {})
-            };
-          }
-        }),
-
+          execute: async () => readStudioState()
+        })
+      };
+      const tools = {
+        ...(isNormalized ? {} : inspectTool),
         ...lookupTools,
 
         inject_positive_prompt: tool({
-          description: `Use only when the user asks to apply a prompt, edit the current studio prompt, or create an image. Requests to write, draft, or create prompt text alone are text-only. Inspect the current prompt before editing it.${isMoss ? ' A Layout draft JSON object replaces the layout boxes, the scene caption, and the canvas size.' : ''} The UI displays the full prompt and handles approval. After success, confirm briefly without repeating it. Wait for this result before calling generation.`,
+          description: `Use only when the user asks to apply a prompt, edit the current studio prompt, or create an image. Requests to write, draft, or create prompt text alone are text-only. ${isNormalized ? 'Base edits on the newest studio state.' : 'Inspect the current prompt before editing it.'}${isMoss ? ' A Layout draft JSON object replaces the layout boxes, the scene caption, and the canvas size.' : ''} The UI displays the full prompt and handles approval. After success, confirm briefly without repeating it. Wait for this result before calling generation.`,
           inputSchema: z.object({
             prompt: z
               .string()
