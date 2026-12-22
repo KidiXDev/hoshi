@@ -166,6 +166,36 @@ function resolveDynamicPrompts(state: WorkflowState, wildcards: WildcardMap) {
   }
 }
 
+export function encodedPrompts(
+  state: Pick<
+    WorkflowState,
+    | 'profile'
+    | 'moss'
+    | 'positivePrompt'
+    | 'negativePrompt'
+    | 'imageInput'
+    | 'resolution'
+  >
+) {
+  if (state.profile === 'moss') {
+    const layout =
+      state.imageInput.mode === 'edit' ? null : compileMossLayoutPrompt(state);
+    return {
+      positive: layout || state.positivePrompt,
+      negative: state.negativePrompt
+    };
+  }
+  const positive = formatPrompt(state.positivePrompt);
+  const negative = formatPrompt(state.negativePrompt);
+  return {
+    positive,
+    negative:
+      state.imageInput.mode === 'inpaint'
+        ? negative
+        : removeNegativeOverlap(positive, negative)
+  };
+}
+
 interface SamplerInputs {
   model: WorkflowNodeRef;
   positive: WorkflowNodeRef;
@@ -522,12 +552,9 @@ export function buildWorkflowPrompt(
   };
 
   // 6. Prompts
-  const positiveText = isMoss
-    ? state.positivePrompt
-    : formatPrompt(state.positivePrompt);
-  const negativeText = isMoss
-    ? state.negativePrompt
-    : removeNegativeOverlap(positiveText, formatPrompt(state.negativePrompt));
+  const { positive: encodedPositive, negative: negativeText } =
+    encodedPrompts(state);
+  const positiveText = isMoss ? state.positivePrompt : encodedPositive;
 
   // 7. Conditioning (Nodes 21, 17)
   let positiveConditioning: WorkflowNodeRef = ['21', 0];
@@ -535,7 +562,7 @@ export function buildWorkflowPrompt(
   if (isMoss) {
     prompt['moss_positive'] = {
       inputs: {
-        text: (!isMossEdit && compileMossLayoutPrompt(state)) || positiveText,
+        text: encodedPositive,
         clip: ['28', 0]
       },
       class_type: 'CLIPTextEncode',
@@ -761,6 +788,7 @@ function buildInpaintPrompt(state: WorkflowState): Record<string, unknown> {
   const cfg = state.imageInput.turboEnabled
     ? state.imageInput.turboCfg
     : state.imageInput.inpaintCfg;
+  const prompts = encodedPrompts(state);
   const sampler = samplerNode(state);
   const prompt: Record<string, unknown> = {
     '29': {
@@ -811,12 +839,12 @@ function buildInpaintPrompt(state: WorkflowState): Record<string, unknown> {
       _meta: { title: 'Apply Anima LLLite Inpainting' }
     },
     '21': {
-      inputs: { text: formatPrompt(state.positivePrompt), clip: ['28', 0] },
+      inputs: { text: prompts.positive, clip: ['28', 0] },
       class_type: 'CLIPTextEncode',
       _meta: { title: 'Positive Prompt' }
     },
     '17': {
-      inputs: { text: formatPrompt(state.negativePrompt), clip: ['28', 0] },
+      inputs: { text: prompts.negative, clip: ['28', 0] },
       class_type: 'CLIPTextEncode',
       _meta: { title: 'Negative Prompt' }
     },

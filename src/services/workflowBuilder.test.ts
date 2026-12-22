@@ -22,6 +22,7 @@ import { buildFaceDetailerPrompt } from './faceDetailerWorkflow';
 import { buildUltimateUpscalePrompt } from './ultimateUpscaleWorkflow';
 import {
   buildWorkflowPrompt,
+  encodedPrompts,
   prepareWorkflowForQueue
 } from './workflowBuilder';
 
@@ -940,6 +941,32 @@ describe('MOSS profile', () => {
 
     expect(queued.positivePrompt).toBe(json);
     expect(graphOf(queued).moss_positive?.inputs.text).toBe(json);
+  });
+});
+
+const overlapping = (s: WorkflowState) => {
+  s.positivePrompt = 'solo,  smile,';
+  s.negativePrompt = 'Smile, blurry';
+};
+
+describe('encodedPrompts', () => {
+  it('drops negative terms that the positive prompt already has', () => {
+    expect(encodedPrompts(createState(overlapping))).toEqual({
+      positive: 'solo, smile',
+      negative: 'blurry'
+    });
+  });
+
+  it('matches the text nodes of the inpaint graph', () => {
+    const state = inpaintState(false);
+    overlapping(state);
+    const graph = graphOf(state);
+
+    expect(encodedPrompts(state)).toEqual({
+      positive: graph['21']?.inputs.text,
+      negative: graph['17']?.inputs.text
+    });
+    expect(graph['17']?.inputs.text).toBe('Smile, blurry');
   });
 });
 
