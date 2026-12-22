@@ -248,41 +248,13 @@ export function formatAndCleanPrompt(
     .trim();
 }
 
-/**
- * Estimates token count and CLIP 75-token chunks.
- */
-export function estimateClipTokens(prompt: string): {
-  count: number;
-  maxChunk: number;
-  chunks: number;
-  percentage: number;
-} {
-  const trimmed = prompt.trim();
-  if (!trimmed) {
-    return { count: 0, maxChunk: 75, chunks: 1, percentage: 0 };
-  }
+const TOKEN_LIKE = /\p{L}+|\p{N}|[^\s\p{L}\p{N}]/gu;
 
-  // Rough estimation: words + punctuation
-  const words = trimmed.split(/[\s,，|\n]+/u).filter(Boolean);
-  let count = 0;
-  for (const word of words) {
-    if (word.length > 8) {
-      count += Math.ceil(word.length / 4);
-    } else {
-      count += 1;
-    }
-  }
-
-  const chunks = Math.max(1, Math.ceil(count / 75));
-  const currentChunkTokens = count % 75 || (count > 0 ? 75 : 0);
-  const percentage = Math.min(100, Math.round((currentChunkTokens / 75) * 100));
-
-  return {
-    count,
-    maxChunk: chunks * 75,
-    chunks,
-    percentage
-  };
+export function estimateTokens(prompt: string): number {
+  return (prompt.match(TOKEN_LIKE) ?? []).reduce(
+    (total, part) => total + Math.ceil(part.length / 8),
+    0
+  );
 }
 
 export function parsePromptToChips(prompt: string): PromptTag[] {

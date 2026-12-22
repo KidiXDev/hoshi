@@ -7,6 +7,7 @@ import type {
   ComfyPromptResponse,
   ComfyQueueResponse
 } from '../types/comfy';
+import type { WorkflowProfile } from '../types/workflow';
 import { http, type RequestProgressCallback } from './httpClient';
 
 export type ModelPreviewCategory =
@@ -272,6 +273,23 @@ export const ComfyApi = {
       return await http.get<BridgeSystemResponse>(url, { timeout: 3000 });
     } catch {
       // Bridge not installed
+      return null;
+    }
+  },
+
+  async countPromptTokens(
+    serverUrl: string,
+    profile: WorkflowProfile,
+    texts: string[]
+  ): Promise<number[] | null> {
+    const url = `${this.cleanUrl(serverUrl)}/koharu/tokens`;
+    try {
+      const { counts } = await http.post<{ counts: number[] }>(url, {
+        profile,
+        texts
+      });
+      return counts;
+    } catch {
       return null;
     }
   },

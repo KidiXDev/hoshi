@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   adjustPromptWeight,
   appendPromptTerms,
-  estimateClipTokens,
+  estimateTokens,
   formatAndCleanPrompt,
   formatTagWeight,
   parsePromptToChips,
@@ -101,11 +101,14 @@ describe('formatAndCleanPrompt', () => {
   });
 });
 
-describe('estimateClipTokens', () => {
-  it('fits a short prompt in a single chunk', () => {
-    const tokens = estimateClipTokens('1girl, masterpiece, best quality, solo');
-    expect(tokens.count).toBeGreaterThan(0);
-    expect(tokens.chunks).toBe(1);
+describe('estimateTokens', () => {
+  it.each([
+    ['', 0],
+    ['1girl, solo', 4],
+    ['score_7', 3],
+    ['photorealistic', 2]
+  ])('estimates %j as %i', (prompt, expected) => {
+    expect(estimateTokens(prompt)).toBe(expected);
   });
 });
 

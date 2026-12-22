@@ -11,6 +11,7 @@ import {
   usePromptTextEditing,
   type PromptField
 } from '@/composables/usePromptTextEditing';
+import { usePromptTokens } from '@/composables/usePromptTokens';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import {
   ArrowRightLeft,
@@ -54,7 +55,6 @@ import PromptFormatMenu from '../common/PromptFormatMenu.vue';
 import PromptEnhanceDialog from './PromptEnhanceDialog.vue';
 import WorkflowField from './WorkflowField.vue';
 import {
-  estimateClipTokens,
   formatAndCleanPrompt,
   DEFAULT_FORMAT_OPTIONS
 } from '../../utils/promptTools';
@@ -358,12 +358,7 @@ async function copyPrompt(field: PromptField) {
   }
 }
 
-const positiveTokenInfo = computed(() =>
-  estimateClipTokens(workflowStore.positivePrompt)
-);
-const negativeTokenInfo = computed(() =>
-  estimateClipTokens(workflowStore.negativePrompt)
-);
+const { positiveTokens, negativeTokens } = usePromptTokens();
 
 // Dynamic prompt `{a|b}` groups: highlighted in the editor and summarized in
 // the field header. Outermost groups only, so nested groups share one mark.
@@ -784,7 +779,7 @@ function previewDynamicRoll(field: PromptField) {
       />
       <!-- Categorized Quick Tags Bar -->
       <div class="flex flex-col gap-1.5 pt-0.5">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-x-1.5">
           <div class="flex items-center gap-1">
             <span class="text-muted-foreground mr-1 text-xs font-semibold"
               >Quick:</span
@@ -808,16 +803,9 @@ function previewDynamicRoll(field: PromptField) {
 
           <!-- Token Counter (Bottom Right) -->
           <span
-            v-if="workflowStore.profile === 'anima'"
-            class="font-mono text-xs"
-            :class="
-              positiveTokenInfo.chunks > 1
-                ? 'font-medium text-amber-400'
-                : 'text-muted-foreground'
-            "
-            title="Estimated CLIP tokens"
+            class="text-muted-foreground ml-auto shrink-0 font-mono text-xs"
           >
-            {{ positiveTokenInfo.count }}/{{ positiveTokenInfo.maxChunk }}
+            {{ positiveTokens }}
           </span>
         </div>
 
@@ -1098,17 +1086,8 @@ function previewDynamicRoll(field: PromptField) {
         </div>
 
         <!-- Token Counter for Negative (Bottom Right) -->
-        <span
-          v-if="workflowStore.profile === 'anima'"
-          class="shrink-0 font-mono text-xs"
-          :class="
-            negativeTokenInfo.chunks > 1
-              ? 'font-medium text-amber-400'
-              : 'text-muted-foreground'
-          "
-          title="Estimated CLIP tokens"
-        >
-          {{ negativeTokenInfo.count }}/{{ negativeTokenInfo.maxChunk }}
+        <span class="text-muted-foreground ml-auto shrink-0 font-mono text-xs">
+          {{ negativeTokens }}
         </span>
       </div>
     </WorkflowField>
