@@ -1,6 +1,8 @@
+import { convertTagsToNatural } from '@/services/aiService';
 import {
   cancelCharacterDatasetRebuild,
   CHARACTER_FIELD,
+  formatCharacterTag,
   formatCharacterTags,
   getCharacterDatasetStatus,
   getCharacterFields,
@@ -17,14 +19,16 @@ import {
 } from '@/services/characterData';
 import { appendPromptTerms } from '@/utils/promptTools';
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
+import { useAiStore } from './aiStore';
 import { useWorkflowStore } from './workflowStore';
 
 const UNDO_STEPS = 100;
 const noop = () => {};
 export const MAX_DICE_COUNT = 10;
 
+export type PromptOutput = 'tags' | 'natural';
 export type LockPreset = 'identity' | 'outfit' | 'all' | 'none';
 
 const IDENTITY_LOCK_FIELDS = [
@@ -56,6 +60,7 @@ function cloneFields(source: FieldTags): FieldTags {
 
 export const useCharacterHelperStore = defineStore('character-helper', () => {
   const workflow = useWorkflowStore();
+  const ai = useAiStore();
   const fieldDefs = ref<CharacterField[]>([]);
   const fields = ref<FieldTags>({});
   const locks = ref<string[]>([]);
@@ -87,6 +92,29 @@ export const useCharacterHelperStore = defineStore('character-helper', () => {
     })
   );
   const prompt = computed(() => tags.value.join(', '));
+  const outputMode = ref<PromptOutput>('tags');
+  const natural = ref({ source: '', text: '' });
+  const converting = ref(false);
+  const naturalSource = computed(() =>
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(fields.value)
+          .filter(([, list]) => list.length > 0)
+          .map(([id, list]) => [
+            id,
+            list.map((tag) =>
+              formatCharacterTag(tag, { spaces: true, escape: false })
+            )
+          ])
+      )
+    )
+  );
+  const naturalPrompt = computed(() =>
+    natural.value.source === naturalSource.value ? natural.value.text : ''
+  );
+  const output = computed(() =>
+    outputMode.value === 'natural' ? naturalPrompt.value : prompt.value
+  );
   const canUndo = computed(() => history.value.length > 0);
   const canRedo = computed(() => future.value.length > 0);
   const hasCustomCounts = computed(() =>
@@ -326,12 +354,48 @@ export const useCharacterHelperStore = defineStore('character-helper', () => {
     fields.value = next;
   }
 
+  // Natural language conversion
+  let conversion: AbortController | null = null;
+
+  function stopConversion() {
+    conversion?.abort();
+    conversion = null;
+    converting.value = false;
+  }
+
+  watch(naturalSource, stopConversion, { flush: 'sync' });
+
+  async function convertToNatural() {
+    if (!prompt.value) return;
+    stopConversion();
+    const controller = new AbortController();
+    const source = naturalSource.value;
+    conversion = controller;
+    converting.value = true;
+    try {
+      const text = await convertTagsToNatural(
+        ai.taskTarget('character'),
+        source,
+        controller.signal
+      );
+      if (conversion === controller) natural.value = { source, text };
+    } catch (error) {
+      if (conversion === controller)
+        toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (conversion === controller) stopConversion();
+    }
+  }
+
   function sendToPrompt(mode: 'append' | 'replace') {
-    if (tags.value.length === 0) return;
+    if (!output.value) return;
     workflow.positivePrompt =
       mode === 'append'
-        ? appendPromptTerms(workflow.positivePrompt, tags.value)
-        : prompt.value;
+        ? appendPromptTerms(
+            workflow.positivePrompt,
+            outputMode.value === 'natural' ? [output.value] : tags.value
+          )
+        : output.value;
     toast.success(
       mode === 'append'
         ? 'Appended to positive prompt'
@@ -374,6 +438,10 @@ export const useCharacterHelperStore = defineStore('character-helper', () => {
     character,
     tags,
     prompt,
+    outputMode,
+    naturalPrompt,
+    output,
+    converting,
     canUndo,
     canRedo,
     hasCustomCounts,
@@ -397,6 +465,8 @@ export const useCharacterHelperStore = defineStore('character-helper', () => {
     clearUnlocked,
     undo,
     redo,
+    convertToNatural,
+    stopConversion,
     sendToPrompt,
     run
   };

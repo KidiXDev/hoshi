@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { convertTagsToNatural } from '../services/aiService';
 import {
   cancelCharacterDatasetRebuild,
   getCharacterDatasetStatus,
@@ -35,6 +36,12 @@ vi.mock(import('../services/characterData'), async (importOriginal) => ({
     listeners.current = handlers;
     return listeners.stop;
   })
+}));
+
+vi.mock(import('../services/aiService'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  convertTagsToNatural: vi.fn(),
+  fetchAvailableModels: vi.fn(async () => [])
 }));
 
 const REBUILD_REQUEST = {
@@ -214,6 +221,56 @@ describe('useCharacterHelperStore', () => {
     store.sendToPrompt('append');
 
     expect(workflow.positivePrompt).toBe('masterpiece, long hair, blue hair');
+  });
+
+  it('converts the filled fields and sends the sentences to the prompt', async () => {
+    const store = await loadedStore();
+    const workflow = useWorkflowStore();
+    workflow.positivePrompt = 'masterpiece';
+    store.setField('character', ['saber_(fate)']);
+    store.setField('hair', ['blonde_hair']);
+    vi.mocked(convertTagsToNatural).mockResolvedValue('Saber has blonde hair.');
+    store.outputMode = 'natural';
+
+    await store.convertToNatural();
+    store.sendToPrompt('append');
+
+    expect(
+      JSON.parse(vi.mocked(convertTagsToNatural).mock.lastCall?.[1] ?? '')
+    ).toEqual({ character: ['saber (fate)'], hair: ['blonde hair'] });
+    expect(workflow.positivePrompt).toBe('masterpiece, Saber has blonde hair.');
+  });
+
+  it('hides a conversion while the tags differ from the ones it came from', async () => {
+    const store = await loadedStore();
+    store.setField('hair', ['long_hair']);
+    vi.mocked(convertTagsToNatural).mockResolvedValue('She has long hair.');
+    store.outputMode = 'natural';
+    await store.convertToNatural();
+
+    store.clearField('hair');
+    const afterClear = store.output;
+    store.undo();
+
+    expect(afterClear).toBe('');
+    expect(store.output).toBe('She has long hair.');
+  });
+
+  it('aborts a running conversion when the tags change', async () => {
+    const store = await loadedStore();
+    store.setField('hair', ['long_hair']);
+    const reply = deferred<string>();
+    vi.mocked(convertTagsToNatural).mockReturnValue(reply.promise);
+    const conversion = store.convertToNatural();
+
+    store.setField('hair', ['short_hair']);
+    const signal = vi.mocked(convertTagsToNatural).mock.lastCall?.[2];
+    reply.resolve('She has long hair.');
+    await conversion;
+
+    expect(signal?.aborted).toBe(true);
+    expect(store.converting).toBe(false);
+    expect(store.naturalPrompt).toBe('');
   });
 
   it('reloads the fields after a dataset rebuild and keeps edited tags', async () => {

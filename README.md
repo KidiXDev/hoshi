@@ -50,7 +50,7 @@ Hoshi is a Tauri v2 (Rust) + Vue 3 application. It talks to ComfyUI over its nor
 
 - **Booru Gallery:** Danbooru, Gelbooru, Safebooru, AI Tag, yande.re and Konachan, with per-site credentials, tag autocomplete, a post inspector and a built-in Cloudflare verification window.
 - **Animadex:** explore characters and artists, and send their tags straight to the prompt.
-- **Character Helper:** build a character prompt offline from Danbooru tag statistics, with a character's usual look, dice that roll outfit, pose and scene from real pictures, locks and must-include tags. It also has a section on the Generation page and a tool for Maya. Build the dataset once in Settings > Character Helper. The build downloads about 4 GB into a temporary folder you choose and keeps a database of about 13 MB.
+- **Character Helper:** build a character prompt offline from Danbooru tag statistics, with a character's usual look, dice that roll outfit, pose and scene from real pictures, locks and must-include tags. The configured AI model can turn the built tags into natural language. It also has a section on the Generation page and a tool for Maya. Build the dataset once in Settings > Character Helper. The build downloads about 4 GB into a temporary folder you choose and keeps a database of about 13 MB.
 - **Civitai:** browse models, inspect versions and samples, and download files with a background download manager. It also takes direct links, such as Hugging Face files, and saves into a folder you pick.
 - **Danbooru Wiki:** read tag wikis in the app, with pinned pages and DText rendering.
 

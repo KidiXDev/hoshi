@@ -81,7 +81,7 @@ function openBooru(tag: string) {
 }
 
 function sendAndOpenWorkflow() {
-  if (!store.prompt) return;
+  if (!store.output) return;
   store.sendToPrompt('append');
   void router.push('/workflow');
 }

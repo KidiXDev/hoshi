@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { TAGS_TO_NATURAL_SYSTEM_PROMPT } from '../data/aiPrompts';
 import type { AiConfig, AiProfile, OpenRouterModel } from '../types/ai';
 import {
+  convertTagsToNatural,
   DEFAULT_AI_CONFIG,
   DEFAULT_AI_PROFILE,
   getLanguageModel,
@@ -10,6 +12,10 @@ import {
   resolveTask,
   supportsReasoning
 } from './aiService';
+
+const generateText = vi.hoisted(() => vi.fn());
+
+vi.mock('ai', () => ({ generateText }));
 
 const providers = vi.hoisted(() => ({
   openRouter: vi.fn((modelId: string, settings: Record<string, unknown>) => ({
@@ -147,7 +153,8 @@ describe('resolveTask', () => {
     profiles: [DEFAULT_AI_PROFILE, local],
     overrides: {
       title: { profileId: 'local', model: '' },
-      enhancer: { profileId: '', model: 'openai/gpt-4o' }
+      enhancer: { profileId: '', model: 'openai/gpt-4o' },
+      character: { profileId: '', model: '' }
     }
   };
 
@@ -163,6 +170,67 @@ describe('resolveTask', () => {
       profile: DEFAULT_AI_PROFILE,
       modelId: 'openai/gpt-4o'
     });
+  });
+});
+
+describe('convertTagsToNatural', () => {
+  const TAGS_JSON = '{"hair":["aqua hair"]}';
+  const target = {
+    profile: profileWith({ apiKey: 'key' }),
+    modelId: 'openai/gpt-4o'
+  };
+  const convert = () =>
+    convertTagsToNatural(target, TAGS_JSON, new AbortController().signal);
+
+  it('sends only its own prompt and the tags to the task model', async () => {
+    generateText.mockResolvedValue({
+      text: 'Aqua hair.',
+      finishReason: 'stop'
+    });
+
+    await convert();
+
+    expect(generateText.mock.lastCall?.[0]).toMatchObject({
+      model: { modelId: 'openai/gpt-4o' },
+      system: TAGS_TO_NATURAL_SYSTEM_PROMPT,
+      prompt: TAGS_JSON
+    });
+  });
+
+  it.each([
+    ['thinking', '<think>Plan "it".</think>\n\nShe has aqua hair.'],
+    ['a code fence', '```text\nShe has aqua hair.\n```'],
+    ['wrapping quotes', '"She has aqua hair."']
+  ])('strips %s from the reply', async (_, text) => {
+    generateText.mockResolvedValue({ text, finishReason: 'stop' });
+
+    await expect(convert()).resolves.toBe('She has aqua hair.');
+  });
+
+  it('rejects a cut off reply', async () => {
+    generateText.mockResolvedValue({ text: 'She has', finishReason: 'length' });
+
+    await expect(convert()).rejects.toThrow(/cut off/u);
+  });
+
+  it('rejects an empty reply', async () => {
+    generateText.mockResolvedValue({
+      text: '<think>Hm.</think>',
+      finishReason: 'stop'
+    });
+
+    await expect(convert()).rejects.toThrow(/empty reply/u);
+  });
+
+  it('asks for the missing API key before sending anything', async () => {
+    await expect(
+      convertTagsToNatural(
+        { profile: profileWith(), modelId: 'x' },
+        TAGS_JSON,
+        new AbortController().signal
+      )
+    ).rejects.toThrow(/API key/u);
+    expect(generateText).not.toHaveBeenCalled();
   });
 });
 

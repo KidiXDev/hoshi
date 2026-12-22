@@ -177,6 +177,11 @@ const TASKS: Array<{ task: AiTask; label: string; hint: string }> = [
     task: 'enhancer',
     label: 'Prompt Enhancer',
     hint: 'Used by the Enhance prompt dialog in the generator.'
+  },
+  {
+    task: 'character',
+    label: 'Tags to Natural Language',
+    hint: 'Used by the Character Helper to turn its tags into sentences.'
   }
 ];
 

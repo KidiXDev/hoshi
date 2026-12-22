@@ -4,7 +4,10 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { isTauri } from '@tauri-apps/api/core';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { generateText } from 'ai';
-import { CHAT_TITLE_SYSTEM_PROMPT } from '../data/aiPrompts';
+import {
+  CHAT_TITLE_SYSTEM_PROMPT,
+  TAGS_TO_NATURAL_SYSTEM_PROMPT
+} from '../data/aiPrompts';
 import type {
   AiConfig,
   AiProfile,
@@ -55,7 +58,8 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   activeProfileId: DEFAULT_AI_PROFILE.id,
   overrides: {
     title: { profileId: '', model: '' },
-    enhancer: { profileId: '', model: '' }
+    enhancer: { profileId: '', model: '' },
+    character: { profileId: '', model: '' }
   },
   maxToolSteps: 8,
   customSystemPrompt: '',
@@ -149,7 +153,8 @@ export function normalizeAiConfig(saved?: object | null): AiConfig {
         model: source.titleModel ?? '',
         ...source.overrides?.title
       },
-      enhancer: { profileId: '', model: '', ...source.overrides?.enhancer }
+      enhancer: { profileId: '', model: '', ...source.overrides?.enhancer },
+      character: { profileId: '', model: '', ...source.overrides?.character }
     }
   };
 }
@@ -447,6 +452,34 @@ export function getLanguageModel(
   })(modelId, settings);
 }
 
+const withoutThinking = (text: string) =>
+  text.replaceAll(/<think>[\s\S]*?<\/think>/gu, '').trim();
+
+export async function convertTagsToNatural(
+  target: { profile: AiProfile; modelId: string; modelInfo?: OpenRouterModel },
+  tagsJson: string,
+  abortSignal: AbortSignal
+): Promise<string> {
+  const { profile, modelId, modelInfo } = target;
+  if (!isProfileConfigured(profile))
+    throw new Error(missingConfigMessage(profile));
+  const { text, finishReason } = await generateText({
+    model: getLanguageModel(profile, modelId, modelInfo),
+    system: TAGS_TO_NATURAL_SYSTEM_PROMPT,
+    prompt: tagsJson,
+    ...samplingOptions(profile),
+    abortSignal
+  });
+  if (finishReason === 'length')
+    throw new Error(cutOffMessage(profile.maxOutputTokens));
+  const converted = withoutThinking(text)
+    .replace(/^```\w*\n([\s\S]*?)\n?```$/u, '$1')
+    .replace(/^"([^"]*)"$/u, '$1')
+    .trim();
+  if (!converted) throw new Error('The model returned an empty reply.');
+  return converted;
+}
+
 export async function generateChatTitle(
   config: AiConfig,
   firstMessage: string
@@ -463,8 +496,7 @@ export async function generateChatTitle(
     }
   });
   return (
-    text
-      .replaceAll(/<think>[\s\S]*?<\/think>/gu, '')
+    withoutThinking(text)
       .split('\n')
       .map((line) => line.trim())
       .find(Boolean)

@@ -2,7 +2,10 @@
 import { ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ExternalLink, Plus, Replace } from '@lucide/vue';
+import CharacterConvertButton from '@/components/character-helper/CharacterConvertButton.vue';
 import CharacterDatasetMissing from '@/components/character-helper/CharacterDatasetMissing.vue';
+import CharacterOutputModes from '@/components/character-helper/CharacterOutputModes.vue';
+import CharacterOutputText from '@/components/character-helper/CharacterOutputText.vue';
 import CharacterRollControls from '@/components/character-helper/CharacterRollControls.vue';
 import {
   Accordion,
@@ -63,16 +66,17 @@ watch(open, (value) => {
             v-if="store.prompt"
             class="border-border flex flex-col gap-2.5 border-t pt-3"
           >
-            <p
-              class="max-h-32 overflow-y-auto text-xs leading-relaxed wrap-break-word select-text"
-            >
-              {{ store.prompt }}
-            </p>
+            <div class="flex h-8 items-center justify-between gap-2">
+              <CharacterOutputModes />
+              <CharacterConvertButton v-if="store.outputMode === 'natural'" />
+            </div>
+            <CharacterOutputText class="max-h-32 text-xs" />
             <div class="grid grid-cols-2 gap-2">
               <Button
                 size="sm"
                 variant="secondary"
                 class="text-xs"
+                :disabled="!store.output"
                 @click="store.sendToPrompt('append')"
               >
                 <Plus class="size-3.5" /> Append
@@ -81,6 +85,7 @@ watch(open, (value) => {
                 size="sm"
                 variant="secondary"
                 class="text-xs"
+                :disabled="!store.output"
                 @click="store.sendToPrompt('replace')"
               >
                 <Replace class="size-3.5" /> Replace

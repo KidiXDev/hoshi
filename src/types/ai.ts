@@ -27,7 +27,7 @@ export interface AiProfile {
   customHeaders: string;
 }
 
-export type AiTask = 'title' | 'enhancer';
+export type AiTask = 'title' | 'enhancer' | 'character';
 
 interface AiTaskOverride {
   profileId: string;
