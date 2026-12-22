@@ -69,7 +69,7 @@ Vue frontend (src/)  ──Tauri invoke/events──▶  Rust backend (src-tauri
   - `download_manager.rs`.
   - `dropped_files.rs`: Windows-only WebView2 bridge that returns real paths for files dropped from Explorer.
   - `civitai.rs`, `animadex.rs`, `danbooru_wiki.rs`, `network_cache.rs`.
-  - `booru/`: a `Provider` trait in `mod.rs` and API engines `danbooru.rs`, `gelbooru.rs`, `moebooru.rs`. Each site has one file under `booru/sources/` holding a configured engine static, registered in `sources/mod.rs`. To add a site, add a `sources/<site>.rs` and append it to `ALL`. A site with its own API implements `Provider` directly there, like `aitag.rs`.
+  - `booru/`: a `Provider` trait in `mod.rs` and API engines `danbooru.rs`, `gelbooru.rs`, `moebooru.rs`. Each site has one file under `booru/sources/` holding a configured engine static, registered in `sources/mod.rs`. To add a site, add a `sources/<site>.rs` and append it to `ALL`. A site with its own API implements `Provider` directly there, like `aitag.rs`. `verified_window.rs` sends `konachan.com` requests from inside the browser window where the user passed the Cloudflare check, because the clearance does not work in another HTTP client.
 
 ### Frontend → ComfyUI (direct network)
 

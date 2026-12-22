@@ -28,13 +28,21 @@ impl Moebooru {
         include_tags: bool,
         credentials: &HashMap<String, String>,
     ) -> Result<Value, String> {
-        let mut request = client.get(format!("{}/post.json", self.base)).query(&[
-            ("tags", tags.to_string()),
-            ("page", page.to_string()),
-            ("limit", limit.to_string()),
-            ("api_version", "2".into()),
-            ("include_tags", if include_tags { "1" } else { "0" }.into()),
-        ]);
+        let url = Url::parse_with_params(
+            &format!("{}/post.json", self.base),
+            &[
+                ("tags", tags),
+                ("page", &page.to_string()),
+                ("limit", &limit.to_string()),
+                ("api_version", "2"),
+                ("include_tags", if include_tags { "1" } else { "0" }),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(response) = verified_window::get(&url)? {
+            return response.json(self.source);
+        }
+        let mut request = client.get(url);
         if let Some(cookie) = credentials.get("cookie").filter(|c| !c.is_empty()) {
             request = request.header(reqwest::header::COOKIE, cookie.as_str());
         }

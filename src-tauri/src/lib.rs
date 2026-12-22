@@ -319,6 +319,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags)
+                .with_denylist(&[booru::verified_window::LABEL])
                 .build(),
         )
         .manage(process_manager)
@@ -373,6 +374,15 @@ pub fn run() {
                 });
             },
         )
+        .register_uri_scheme_protocol(
+            booru::verified_window::BODY_SCHEME,
+            |context, request| {
+                if context.webview_label() == booru::verified_window::LABEL {
+                    booru::verified_window::receive_body(request);
+                }
+                tauri::http::Response::new(Vec::new())
+            },
+        )
         .register_asynchronous_uri_scheme_protocol(
             "danbooru-image",
             move |_context, request, responder| {
@@ -413,6 +423,7 @@ pub fn run() {
                 .configure(app.path().app_config_dir()?)
                 .map_err(std::io::Error::other)?;
             network_cache::prune_expired_in_background(app.handle());
+            booru::verified_window::init(app.handle());
             if let Err(error) = character_data::rebuild::ensure_config(app.handle()) {
                 eprintln!("Character Helper config: {error}");
             }
@@ -536,12 +547,18 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } if label == "main" => app.exit(0),
+            tauri::RunEvent::Exit => {
                 let _ = app.state::<ProcessManager>().stop(app.clone(), false);
                 character_data::rebuild::stop();
                 app.state::<download_manager::DownloadManager>()
                     .suspend_all(app, std::time::Duration::from_secs(5));
             }
+            _ => {}
         });
 }

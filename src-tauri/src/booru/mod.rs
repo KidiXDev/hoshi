@@ -3,6 +3,7 @@ mod dns;
 mod gelbooru;
 mod moebooru;
 mod sources;
+pub(crate) mod verified_window;
 
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, REFERER};
@@ -462,25 +463,8 @@ pub(crate) fn send_json(source: &str, request: RequestBuilder) -> Result<Value, 
                         )
                     });
                 }
-                if status == StatusCode::FORBIDDEN && body.contains("you have been blocked") {
-                    // Cloudflare WAF block page (error 1020): no challenge exists to solve.
-                    return Err(format!(
-                        "{source} request was blocked by the site's Cloudflare firewall (HTTP {status}). This is not a solvable challenge; the site is rejecting requests from this app."
-                    ));
-                }
-                if challenge
-                    || body.contains("cf-mitigated")
-                    || body.contains("challenges.cloudflare.com")
-                    || body.contains("Just a moment...")
-                    || body.contains("Turnstile")
-                    || (status == StatusCode::FORBIDDEN
-                        && (body.contains("Cloudflare")
-                            || body.contains("<html")
-                            || body.contains("<!DOCTYPE html>")))
-                {
-                    return Err(format!(
-                        "{source} request was blocked by Cloudflare verification (HTTP {status}). Please solve the Cloudflare challenge to proceed."
-                    ));
+                if let Some(error) = access_error(source, status, challenge, &body) {
+                    return Err(error);
                 }
                 if body.contains("QueryCanceled") || body.contains("timed out running your query") {
                     return Err(format!(
@@ -507,6 +491,29 @@ pub(crate) fn send_json(source: &str, request: RequestBuilder) -> Result<Value, 
         }
     }
     unreachable!()
+}
+
+fn access_error(source: &str, status: StatusCode, challenge: bool, body: &str) -> Option<String> {
+    if status == StatusCode::FORBIDDEN && body.contains("you have been blocked") {
+        // Cloudflare WAF block page (error 1020): no challenge exists to solve.
+        return Some(format!(
+            "{source} request was blocked by the site's Cloudflare firewall (HTTP {status}). This is not a solvable challenge; the site is rejecting requests from this app."
+        ));
+    }
+    let challenged = challenge
+        || body.contains("cf-mitigated")
+        || body.contains("challenges.cloudflare.com")
+        || body.contains("Just a moment...")
+        || body.contains("Turnstile")
+        || (status == StatusCode::FORBIDDEN
+            && (body.contains("Cloudflare")
+                || body.contains("<html")
+                || body.contains("<!DOCTYPE html>")));
+    challenged.then(|| {
+        format!(
+            "{source} request was blocked by Cloudflare verification (HTTP {status}). Please solve the Cloudflare challenge to proceed."
+        )
+    })
 }
 
 pub(crate) fn send_status(source: &str, request: RequestBuilder) -> Result<(), String> {
@@ -1118,6 +1125,9 @@ pub async fn booru_settings_save(
         for key in keys {
             target.remove(&key);
         }
+        if source.starts_with("konachan") {
+            verified_window::clear(&app_handle)?;
+        }
     }
     settings.revision += 1;
     validate_settings(&mut settings)?;
@@ -1152,96 +1162,30 @@ pub async fn booru_test_credentials(
     .map_err(|e| e.to_string())?
 }
 
-const CLOUDFLARE_SOLVER_UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
-
 #[tauri::command]
 pub async fn booru_solve_cloudflare(
     app_handle: AppHandle,
     source: String,
 ) -> Result<Value, String> {
-    let normalized_source = match source.as_str() {
-        "konachan" | "konachan.com" => "konachan.com",
-        _ => return Err(format!("Cloudflare solver is not supported for {source}")),
-    };
-    if let Some(existing) = app_handle.get_webview_window("booru-cf-solver") {
-        existing.set_focus().map_err(|e| e.to_string())?;
-        return Err("Konachan is already open in the app window.".into());
+    if !matches!(source.as_str(), "konachan" | "konachan.com") {
+        return Err(format!("Cloudflare solver is not supported for {source}"));
     }
-
-    let posts_url =
-        Url::parse(&format!("https://{normalized_source}/post")).map_err(|e| e.to_string())?;
-    let api_url = posts_url.join("/post.json").map_err(|e| e.to_string())?;
-
-    let app_name = app_handle.package_info().name.clone();
-
-    let window = tauri::WebviewWindowBuilder::new(
-        &app_handle,
-        "booru-cf-solver",
-        tauri::WebviewUrl::External(posts_url),
-    )
-    .title(format!("Konachan - {app_name}"))
-    .inner_size(1000.0, 760.0)
-    .incognito(true)
-    .user_agent(CLOUDFLARE_SOLVER_UA)
-    .build()
-    .map_err(|e| format!("Failed to create verification window: {e}"))?;
-
-    let _ = window.set_focus();
-
-    let app_handle_clone = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let max_checks = 180;
-        for _ in 0..max_checks {
-            thread::sleep(Duration::from_millis(800));
-
-            let Ok(cookies) = window.cookies_for_url(api_url.clone()) else {
-                if window.url().is_err() {
-                    return Err("Verification was cancelled (window closed).".into());
-                }
-                continue;
-            };
-            if !cookies.iter().any(|c| c.name() == "cf_clearance" && !c.value().is_empty()) {
-                continue;
-            }
-
-            let cookie_header = cookies
-                .iter()
-                .map(|c| format!("{}={}", c.name(), c.value()))
-                .collect::<Vec<_>>()
-                .join("; ");
-            let credentials = HashMap::from([
-                ("cookie".into(), cookie_header),
-                ("userAgent".into(), CLOUDFLARE_SOLVER_UA.into()),
-            ]);
-            let timeout = settings(&app_handle_clone)?.timeout;
-            provider(normalized_source)?
-                .test_credentials(&client(timeout)?, &credentials)
-                .map_err(|error| {
-                    let reason = error.trim_end_matches(" Please solve the Cloudflare challenge to proceed.");
-                    format!("The verification window received clearance, but the gallery still could not load Konachan (R18). {reason} You can browse in the Konachan window while it is open.")
-                })?;
-
-            let mut current_settings = settings(&app_handle_clone)?;
-            current_settings.credentials.konachan = credentials;
-            current_settings.revision += 1;
-            validate_settings(&mut current_settings)?;
-            crate::app_data::save_app_data_entry(
-                &app_handle_clone,
-                "state",
-                "booru_gallery",
-                serde_json::to_value(&current_settings).map_err(|e| e.to_string())?,
-            )?;
-            clear_json_caches(&app_handle_clone);
-            let _ = window.close();
-
-            return Ok(serde_json::json!({
-                "ok": true,
-                "message": "Konachan (R18) verified. The gallery can load posts."
-            }));
-        }
-
-        Err("The gallery did not receive clearance in time. You can continue in the Konachan window.".into())
+        let cookie = verified_window::verify(&app_handle)?;
+        let mut settings = settings(&app_handle)?;
+        settings.credentials.konachan = HashMap::from([("cookie".into(), cookie)]);
+        settings.revision += 1;
+        crate::app_data::save_app_data_entry(
+            &app_handle,
+            "state",
+            "booru_gallery",
+            serde_json::to_value(&settings).map_err(|e| e.to_string())?,
+        )?;
+        clear_json_caches(&app_handle);
+        Ok(serde_json::json!({
+            "ok": true,
+            "message": "Konachan (R18) verified. The gallery can load posts."
+        }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1488,11 +1432,40 @@ pub fn handle_media_uri(app: &AppHandle, uri: &str) -> Result<(Vec<u8>, String),
     }
 }
 
+fn image_type(header: &str) -> Result<String, String> {
+    let content_type = header.split(';').next().unwrap_or_default().to_lowercase();
+    if ["image/jpeg", "image/png", "image/webp", "image/gif"].contains(&content_type.as_str()) {
+        Ok(content_type)
+    } else {
+        Err(format!("unsupported media Content-Type: {content_type}"))
+    }
+}
+
+fn store_media(
+    app: &AppHandle,
+    settings: &Settings,
+    url: &str,
+    content_type: String,
+    bytes: Vec<u8>,
+) -> Result<(Vec<u8>, String), String> {
+    let written = write_media_cache(app, url, &content_type, &bytes)?;
+    let total = media_bytes(app).fetch_add(written, Ordering::Relaxed) + written;
+    if total > settings.cache_budget_mi_b * 1024 * 1024 {
+        prune_media(app, settings.cache_budget_mi_b)?;
+    }
+    Ok((bytes, content_type))
+}
+
 fn download_media(app: &AppHandle, source: &str, url: &str) -> Result<(Vec<u8>, String), String> {
     let settings = settings(app)?;
     let client = shared_client(settings.timeout, false)?;
     let provider = provider(source)?;
     let mut current = Url::parse(url).map_err(|e| e.to_string())?;
+    if let Some(response) = verified_window::get(&current)? {
+        let response = response.success(source)?;
+        let content_type = image_type(&response.content_type)?;
+        return store_media(app, &settings, url, content_type, response.body);
+    }
     for _ in 0..5 {
         provider.validate_media_url(current.as_str())?;
         let mut request = client.get(current.clone()).header(ACCEPT, "image/*");
@@ -1514,19 +1487,13 @@ fn download_media(app: &AppHandle, source: &str, url: &str) -> Result<(Vec<u8>, 
         if !response.status().is_success() {
             return Err(format!("{source} media returned {}", response.status()));
         }
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .to_lowercase();
-        if !["image/jpeg", "image/png", "image/webp", "image/gif"].contains(&content_type.as_str())
-        {
-            return Err(format!("unsupported media Content-Type: {content_type}"));
-        }
+        let content_type = image_type(
+            response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+        )?;
         if response
             .headers()
             .get(CONTENT_LENGTH)
@@ -1544,12 +1511,7 @@ fn download_media(app: &AppHandle, source: &str, url: &str) -> Result<(Vec<u8>, 
         if bytes.len() as u64 > MAX_MEDIA_BYTES {
             return Err("media exceeds 100 MiB".into());
         }
-        let written = write_media_cache(app, url, &content_type, &bytes)?;
-        let total = media_bytes(app).fetch_add(written, Ordering::Relaxed) + written;
-        if total > settings.cache_budget_mi_b * 1024 * 1024 {
-            prune_media(app, settings.cache_budget_mi_b)?;
-        }
-        return Ok((bytes, content_type));
+        return store_media(app, &settings, url, content_type, bytes);
     }
     Err("media redirected too many times".into())
 }
