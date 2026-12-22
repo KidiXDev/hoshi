@@ -5,8 +5,6 @@ import {
   Check,
   Copy,
   Loader2,
-  Minus,
-  Plus,
   Sparkles,
   Square,
   Wand2
@@ -61,7 +59,6 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   (e: 'update:open', val: boolean): void;
-  (e: 'update:target', val: 'positive' | 'negative'): void;
   (
     e: 'apply',
     payload: {
@@ -87,13 +84,8 @@ const errorMsg = ref('');
 const copied = ref(false);
 let abortController: AbortController | null = null;
 
-const promptTarget = computed({
-  get: () => props.target,
-  set: (value: 'positive' | 'negative') => emit('update:target', value)
-});
-
 const currentPresets = computed(
-  () => ENHANCE_PRESETS[workflowStore.profile][promptTarget.value]
+  () => ENHANCE_PRESETS[workflowStore.profile][props.target]
 );
 
 function selectValidStyle(reset = false) {
@@ -178,7 +170,7 @@ async function runEnhance() {
   const controller = new AbortController();
   abortController = controller;
 
-  const isPositive = promptTarget.value === 'positive';
+  const isPositive = props.target === 'positive';
   const presets = currentPresets.value;
   const activePreset =
     presets.find((p) => p.id === selectedStyle.value) || presets[0];
@@ -275,7 +267,7 @@ function handleApply(mode: 'replace' | 'append') {
   emit('apply', {
     mode,
     text: enhancedPrompt.value.trim(),
-    target: promptTarget.value
+    target: props.target
   });
   emit('update:open', false);
 }
@@ -316,42 +308,13 @@ async function copyEnhanced() {
               AI Prompt Enhancer
             </DialogTitle>
             <DialogDescription class="text-muted-foreground text-xs">
-              Rewrite the {{ promptTarget }} prompt with a preset or your own
+              Rewrite the {{ target }} prompt with a preset or your own
               instruction
             </DialogDescription>
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
-          <ToggleGroup
-            :model-value="promptTarget"
-            type="single"
-            variant="outline"
-            :disabled="isStreaming"
-            class="border-border bg-muted/60 h-8 rounded-md border p-0.5"
-            @update:model-value="
-              (val) => {
-                if (val) promptTarget = val as 'positive' | 'negative';
-              }
-            "
-          >
-            <ToggleGroupItem
-              value="positive"
-              class="data-[state=on]:bg-background data-[state=on]:text-foreground h-7 gap-1.5 px-2.5 text-xs data-[state=on]:shadow-xs"
-            >
-              <Plus class="h-3 w-3 text-emerald-500" />
-              Positive
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="negative"
-              class="data-[state=on]:bg-background data-[state=on]:text-foreground h-7 gap-1.5 px-2.5 text-xs data-[state=on]:shadow-xs"
-            >
-              <Minus class="text-destructive h-3 w-3" />
-              Negative
-            </ToggleGroupItem>
-          </ToggleGroup>
-          <DialogCloseButton />
-        </div>
+        <DialogCloseButton />
       </DialogHeader>
 
       <!-- Body: sidebar controls + result pane -->
@@ -703,7 +666,7 @@ async function copyEnhanced() {
             @click="handleApply('replace')"
           >
             <ArrowRight class="h-3.5 w-3.5" />
-            Replace {{ promptTarget }}
+            Replace {{ target }}
           </Button>
         </div>
       </div>

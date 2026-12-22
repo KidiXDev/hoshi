@@ -7,7 +7,7 @@ import { deferred } from '@/test/deferred';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, defineComponent, h, ref } from 'vue';
+import { computed, defineComponent, h } from 'vue';
 import PromptEnhanceDialog from './PromptEnhanceDialog.vue';
 
 interface EnhanceCall {
@@ -68,18 +68,15 @@ beforeEach(() => {
   }));
 });
 
-async function editor() {
+async function editor(target: 'positive' | 'negative' = 'positive') {
   const store = useAiStore();
   await vi.waitUntil(() => store.isLoaded);
   store.activeProfile.apiKey = 'test-only';
   const workflow = useWorkflowStore();
   workflow.positivePrompt = '1girl, portrait';
   workflow.negativePrompt = 'blurry';
-  const target = ref<'positive' | 'negative'>('positive');
   const original = computed(() =>
-    target.value === 'positive'
-      ? workflow.positivePrompt
-      : workflow.negativePrompt
+    target === 'positive' ? workflow.positivePrompt : workflow.negativePrompt
   );
   const passthrough = { template: '<div><slot /></div>' };
   const wrapper = mount(
@@ -87,11 +84,8 @@ async function editor() {
       () => () =>
         h(PromptEnhanceDialog, {
           open: true,
-          target: target.value,
-          originalPrompt: original.value,
-          'onUpdate:target': (value: 'positive' | 'negative') => {
-            target.value = value;
-          }
+          target,
+          originalPrompt: original.value
         })
     ),
     {
@@ -122,7 +116,7 @@ async function editor() {
 
 describe('prompt enhancer request flow', () => {
   it('uses the selected target source and current model context', async () => {
-    const { workflow, wrapper, button } = await editor();
+    const { workflow, wrapper, button } = await editor('negative');
     workflow.models.unetName = 'moss-image-sft.safetensors';
     workflow.profile = 'moss';
     workflow.resolution.width = 768;
@@ -143,7 +137,6 @@ describe('prompt enhancer request flow', () => {
     ];
     await flushPromises();
 
-    await button('Negative').trigger('click');
     await button('Enhance prompt').trigger('click');
     await flushPromises();
 
