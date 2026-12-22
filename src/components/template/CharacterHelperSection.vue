@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Dices, ExternalLink, Plus, Replace, Shirt } from '@lucide/vue';
+import { ExternalLink, Plus, Replace } from '@lucide/vue';
 import CharacterDatasetMissing from '@/components/character-helper/CharacterDatasetMissing.vue';
-import CharacterFieldInput from '@/components/character-helper/CharacterFieldInput.vue';
-import CharacterRatingSelect from '@/components/character-helper/CharacterRatingSelect.vue';
+import CharacterRollControls from '@/components/character-helper/CharacterRollControls.vue';
 import {
   Accordion,
   AccordionContent,
@@ -12,10 +11,7 @@ import {
   AccordionTrigger
 } from '@/components/ui/accordion';
 import { Button } from '@/components/ui/button';
-import {
-  CHARACTER_FIELD,
-  type CharacterSuggestion
-} from '@/services/characterData';
+import { displayTag } from '@/services/characterData';
 import { useCharacterHelperStore } from '@/stores/characterHelperStore';
 
 const store = useCharacterHelperStore();
@@ -25,10 +21,6 @@ const open = ref<string>();
 watch(open, (value) => {
   if (value) void store.run(store.load);
 });
-
-function pickCharacter(item: CharacterSuggestion) {
-  if (item.kind === 'character') store.setCharacter(item.tag, item.series);
-}
 </script>
 
 <template>
@@ -45,81 +37,55 @@ function pickCharacter(item: CharacterSuggestion) {
           </span>
           <span
             v-if="store.character"
-            class="border-primary/30 bg-primary/10 text-primary max-w-40 truncate rounded border px-2 py-0.5 font-mono text-xs font-bold"
+            class="border-primary/30 bg-primary/10 text-primary max-w-48 truncate rounded border px-2 py-0.5 text-xs font-medium capitalize"
           >
-            {{ store.character.replaceAll('_', ' ') }}
+            {{ displayTag(store.character) }}
           </span>
         </div>
       </AccordionTrigger>
       <AccordionContent class="px-2.5 pt-2">
         <CharacterDatasetMissing v-if="store.datasetInstalled === false" />
-        <div v-else class="flex flex-col gap-2.5">
-          <CharacterFieldInput
-            :field="CHARACTER_FIELD"
-            :model-value="store.fields[CHARACTER_FIELD] ?? []"
-            placeholder="Search a character..."
-            @update:model-value="store.setField(CHARACTER_FIELD, $event)"
-            @pick="pickCharacter"
-          />
-          <div class="flex items-center gap-2">
-            <CharacterRatingSelect />
-            <Button
-              size="sm"
-              variant="outline"
-              class="h-8 flex-1 text-xs"
-              :disabled="store.busy || !store.character"
-              @click="store.run(store.usualLook)"
-            >
-              <Shirt class="size-3.5" /> Usual look
-            </Button>
-            <Button
-              size="sm"
-              class="h-8 flex-1 text-xs"
-              :disabled="store.busy"
-              @click="store.run(() => store.roll())"
-            >
-              <Dices class="size-3.5" /> Roll
-            </Button>
-          </div>
-          <CharacterFieldInput
-            v-model="store.mustInclude"
-            field=""
-            placeholder="Must include (kept by every roll)..."
-          />
-          <p
-            class="border-border bg-muted/40 max-h-28 min-h-12 overflow-y-auto rounded-md border p-2 font-mono text-xs break-words select-text"
-            :class="{ 'text-muted-foreground': !store.prompt }"
+        <div v-else class="flex flex-col gap-3">
+          <CharacterRollControls>
+            <template #character-actions>
+              <Button
+                size="xs"
+                variant="ghost"
+                class="text-muted-foreground"
+                title="Edit every field, locks and dice"
+                @click="router.push('/character-helper')"
+              >
+                Full builder <ExternalLink />
+              </Button>
+            </template>
+          </CharacterRollControls>
+          <div
+            v-if="store.prompt"
+            class="border-border flex flex-col gap-2.5 border-t pt-3"
           >
-            {{ store.prompt || 'Pick a character, then Usual look or Roll' }}
-          </p>
-          <div class="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              class="h-7 flex-1 text-xs"
-              :disabled="!store.prompt"
-              @click="store.sendToPrompt('append')"
+            <p
+              class="max-h-32 overflow-y-auto text-xs leading-relaxed wrap-break-word select-text"
             >
-              <Plus class="size-3" /> Append
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              class="h-7 flex-1 text-xs"
-              :disabled="!store.prompt"
-              @click="store.sendToPrompt('replace')"
-            >
-              <Replace class="size-3" /> Replace
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              class="h-7 text-xs"
-              title="Edit every field, locks and dice"
-              @click="router.push('/character-helper')"
-            >
-              <ExternalLink class="size-3" /> Full builder
-            </Button>
+              {{ store.prompt }}
+            </p>
+            <div class="grid grid-cols-2 gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                class="text-xs"
+                @click="store.sendToPrompt('append')"
+              >
+                <Plus class="size-3.5" /> Append
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                class="text-xs"
+                @click="store.sendToPrompt('replace')"
+              >
+                <Replace class="size-3.5" /> Replace
+              </Button>
+            </div>
           </div>
         </div>
       </AccordionContent>

@@ -27,7 +27,7 @@ import { useCharacterHelperStore } from '@/stores/characterHelperStore';
 
 const model = defineModel<string[]>({ required: true });
 const props = withDefaults(
-  defineProps<{ field: string; placeholder?: string }>(),
+  defineProps<{ field: string; label: string; placeholder?: string }>(),
   { placeholder: 'Search tags...' }
 );
 const emit = defineEmits<{ pick: [suggestion: CharacterSuggestion] }>();
@@ -90,7 +90,10 @@ function detail(item: CharacterSuggestion) {
     class="w-full"
   >
     <ComboboxAnchor as-child>
-      <TagsInput v-model="model" class="w-full gap-1 px-1.5">
+      <TagsInput
+        v-model="model"
+        class="bg-background/60 border-border/70 hover:border-muted-foreground/40 min-h-8 w-full gap-1 px-1 py-0.5 shadow-none"
+      >
         <TagsInputItem v-for="tag in model" :key="tag" :value="tag" class="h-6">
           <TagsInputItemText class="px-1.5 text-xs">{{
             displayTag(tag)
@@ -99,8 +102,9 @@ function detail(item: CharacterSuggestion) {
         </TagsInputItem>
         <ComboboxInput v-model="search" as-child>
           <TagsInputInput
+            :aria-label="label"
             :placeholder="model.length ? '' : placeholder"
-            class="min-w-24 text-xs"
+            class="min-w-12 text-xs"
             @keydown.enter.prevent
             @focus="open = true"
           />

@@ -1,28 +1,26 @@
-<script lang="ts">
-let lastActiveGroup = 'all';
-</script>
-
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core';
-import { computed, onMounted, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, onMounted, shallowRef, useTemplateRef } from 'vue';
 import { useRouter } from 'vue-router';
-import { Dices, Loader2, Settings } from '@lucide/vue';
+import {
+  BookOpen,
+  Dices,
+  Image as ImageIcon,
+  Loader2,
+  Settings
+} from '@lucide/vue';
 import CharacterDatasetMissing from '@/components/character-helper/CharacterDatasetMissing.vue';
 import CharacterFieldGroup from '@/components/character-helper/CharacterFieldGroup.vue';
-import CharacterRatingSelect from '@/components/character-helper/CharacterRatingSelect.vue';
-import CharacterSummarySidebar from '@/components/character-helper/CharacterSummarySidebar.vue';
-import CharacterWorkspaceToolbar, {
-  type CharacterGroupTab
-} from '@/components/character-helper/CharacterWorkspaceToolbar.vue';
+import CharacterPromptPanel from '@/components/character-helper/CharacterPromptPanel.vue';
+import CharacterRollControls from '@/components/character-helper/CharacterRollControls.vue';
+import CharacterSheetToolbar from '@/components/character-helper/CharacterSheetToolbar.vue';
 import SaveCharacterToLibraryDialog from '@/components/character-helper/SaveCharacterToLibraryDialog.vue';
 import NoticeBanner from '@/components/layout/NoticeBanner.vue';
 import PageLayout from '@/components/layout/PageLayout.vue';
 import StudioLayout from '@/components/layout/StudioLayout.vue';
 import { useScrollMemory } from '@/composables/useScrollMemory';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
 import {
   CHARACTER_FIELD,
   rebuildPercent,
@@ -53,12 +51,7 @@ const FIELD_HINTS: Record<string, string> = {
 const router = useRouter();
 const store = useCharacterHelperStore();
 const saveDialogOpen = shallowRef(false);
-const activeGroup = shallowRef(lastActiveGroup);
-watch(activeGroup, (group) => (lastActiveGroup = group));
-useScrollMemory(
-  () => `character-helper:${activeGroup.value}`,
-  useTemplateRef('fieldsScroll')
-);
+useScrollMemory('character-helper', useTemplateRef('fieldsScroll'));
 
 const groups = computed(() => {
   const out = new Map<string, CharacterField[]>();
@@ -67,23 +60,6 @@ const groups = computed(() => {
     out.set(field.group, [...(out.get(field.group) ?? []), field]);
   }
   return [...out];
-});
-
-const groupTabs = computed<CharacterGroupTab[]>(() =>
-  groups.value.map(([id, defs]) => ({
-    id,
-    label: id,
-    tagCount: defs.reduce(
-      (sum, f) => sum + (store.fields[f.id]?.length ?? 0),
-      0
-    )
-  }))
-);
-
-const visibleGroups = computed(() => {
-  if (activeGroup.value === 'all') return groups.value;
-  const matched = groups.value.filter(([group]) => group === activeGroup.value);
-  return matched.length > 0 ? matched : groups.value;
 });
 
 const rebuildStatusText = computed(() => {
@@ -149,21 +125,9 @@ onMounted(() => store.run(store.load));
       <Dices class="size-4" />
     </template>
     <template #actions>
-      <CharacterRatingSelect />
-      <div class="bg-border h-4 w-px shrink-0" />
-      <div class="flex items-center gap-2">
-        <Switch id="character-spaces" v-model="store.spaces" />
-        <Label for="character-spaces" class="text-xs">Spaces</Label>
-      </div>
-      <div class="flex items-center gap-2">
-        <Switch id="character-escape" v-model="store.escape" />
-        <Label for="character-escape" class="text-xs">Escape brackets</Label>
-      </div>
-      <div class="bg-border h-4 w-px shrink-0" />
       <Button
         variant="outline"
         size="iconSm"
-        class="h-8 w-8"
         title="Character Helper settings"
         @click="openSettings"
       >
@@ -191,22 +155,40 @@ onMounted(() => store.run(store.load));
         </NoticeBanner>
       </div>
 
-      <CharacterWorkspaceToolbar
-        v-if="store.datasetInstalled === true"
-        v-model:active-group="activeGroup"
-        :groups="groupTabs"
-      />
+      <CharacterRollControls
+        v-if="store.datasetInstalled"
+        class="border-border bg-card shrink-0 border-b px-5 pt-2 pb-3"
+      >
+        <template v-if="store.character" #character-actions>
+          <Button
+            variant="ghost"
+            size="iconXs"
+            class="text-muted-foreground"
+            title="Open character in Danbooru Wiki"
+            @click="openWiki(store.character)"
+          >
+            <BookOpen />
+          </Button>
+          <Button
+            variant="ghost"
+            size="iconXs"
+            class="text-muted-foreground"
+            title="Search character in Booru Gallery"
+            @click="openBooru(store.character)"
+          >
+            <ImageIcon />
+          </Button>
+        </template>
+      </CharacterRollControls>
     </template>
 
     <!-- Loading skeleton -->
     <div
       v-if="store.datasetInstalled === null"
-      class="grid min-h-0 flex-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
+      class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_30%] gap-3 overflow-hidden p-3"
     >
       <Skeleton class="h-full rounded-xl" />
-      <div class="grid content-start gap-3 xl:grid-cols-2">
-        <Skeleton v-for="n in 8" :key="n" class="h-32 rounded-xl" />
-      </div>
+      <Skeleton class="h-full rounded-xl" />
     </div>
 
     <div
@@ -218,34 +200,36 @@ onMounted(() => store.run(store.load));
 
     <StudioLayout
       v-else
-      :sidebar-size="32"
-      :sidebar-min-size="25"
-      :sidebar-max-size="45"
-      :preview-min-size="50"
+      :sidebar-size="70"
+      :sidebar-min-size="55"
+      :sidebar-max-size="75"
+      :preview-min-size="25"
     >
       <template #sidebar>
-        <CharacterSummarySidebar
-          @save-to-library="saveDialogOpen = true"
-          @open-wiki="openWiki"
-          @open-booru="openBooru"
-          @send-and-open-workflow="sendAndOpenWorkflow"
-        />
+        <div
+          class="border-border bg-card flex h-full flex-col overflow-hidden rounded-xl border"
+        >
+          <CharacterSheetToolbar />
+          <div ref="fieldsScroll" class="min-h-0 flex-1 overflow-y-auto">
+            <div
+              class="grid grid-cols-[2rem_6rem_minmax(0,1fr)_2rem_4.5rem_2rem] gap-x-1 px-3"
+            >
+              <CharacterFieldGroup
+                v-for="[group, defs] in groups"
+                :key="group"
+                :group="group"
+                :fields="defs"
+                :hints="FIELD_HINTS"
+              />
+            </div>
+          </div>
+        </div>
       </template>
 
-      <div
-        ref="fieldsScroll"
-        class="@container h-full overflow-y-auto pr-1.5 pb-4 pl-1"
-      >
-        <div class="flex flex-col gap-6">
-          <CharacterFieldGroup
-            v-for="[group, defs] in visibleGroups"
-            :key="group"
-            :group="group"
-            :fields="defs"
-            :hints="FIELD_HINTS"
-          />
-        </div>
-      </div>
+      <CharacterPromptPanel
+        @save-to-library="saveDialogOpen = true"
+        @send-and-open-workflow="sendAndOpenWorkflow"
+      />
     </StudioLayout>
 
     <SaveCharacterToLibraryDialog v-model:open="saveDialogOpen" />

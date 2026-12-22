@@ -15,7 +15,11 @@ const store = useCharacterHelperStore();
 
 <template>
   <Select v-model="store.rating">
-    <SelectTrigger class="h-8 w-32 text-xs capitalize" aria-label="Rating">
+    <SelectTrigger
+      size="sm"
+      class="w-32 text-xs capitalize"
+      aria-label="Rating"
+    >
       <SelectValue />
     </SelectTrigger>
     <SelectContent>
