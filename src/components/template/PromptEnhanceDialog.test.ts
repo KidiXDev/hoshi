@@ -189,6 +189,35 @@ describe('prompt enhancer request flow', () => {
     expect(button('Replace positive').attributes('disabled')).toBeDefined();
   });
 
+  it('shows the reasoning live and folds it once the prompt starts', async () => {
+    const writing = deferred<void>();
+    ai.streamText.mockImplementationOnce(() => ({
+      fullStream: (async function* () {
+        yield { type: 'reasoning-start' };
+        yield { type: 'reasoning-delta', text: 'Keep the pose' };
+        await writing.promise;
+        yield { type: 'reasoning-end' };
+        yield text('refined');
+      })(),
+      finishReason: Promise.resolve('stop')
+    }));
+    const { wrapper, button } = await editor();
+    await button('Enhance prompt').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Keep the pose');
+
+    writing.resolve();
+    await flushPromises();
+    expect(wrapper.text()).toContain('refined');
+    expect(wrapper.text()).not.toContain('Keep the pose');
+
+    const thought = wrapper
+      .findAll('button')
+      .find((candidate) => candidate.text().startsWith('Thought'));
+    await thought?.trigger('click');
+    expect(wrapper.text()).toContain('Keep the pose');
+  });
+
   it('discards an old stream after switching model profiles', async () => {
     const oldChunk = deferred<string>();
     ai.streamText.mockImplementationOnce(() => ({

@@ -43,6 +43,7 @@ import { useAiStore } from '../../stores/aiStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import type { ToolInvocation, ToolName } from '@/types/ai';
 import { mossLayoutToDraft } from '@/utils/mossLayout';
+import ReasoningBlock from '@/components/ai/ReasoningBlock.vue';
 import SearchActivityRow from '@/components/ai/SearchActivityRow.vue';
 import AiModelSelector from '@/components/common/AiModelSelector.vue';
 import AiReasoningSelector from '@/components/common/AiReasoningSelector.vue';
@@ -75,6 +76,8 @@ const workflowStore = useWorkflowStore();
 const dialogMode = ref<'enhance' | 'edit'>('enhance');
 const editInstruction = ref('');
 const lookups = ref<ToolInvocation[]>([]);
+const reasoning = ref('');
+const isReasoning = ref(false);
 const selectedStyle = ref<string>('refine');
 const styleContext = ref('');
 const customInstruction = ref('');
@@ -103,6 +106,8 @@ function clearResult() {
   enhancedPrompt.value = '';
   errorMsg.value = '';
   lookups.value = [];
+  reasoning.value = '';
+  isReasoning.value = false;
 }
 
 watch(currentPresets, () => {
@@ -227,7 +232,12 @@ async function runEnhance() {
 
     for await (const part of result.fullStream) {
       if (controller.signal.aborted) return;
-      if (part.type === 'start-step') {
+      isReasoning.value = part.type === 'reasoning-delta';
+      if (part.type === 'reasoning-start') {
+        if (reasoning.value) reasoning.value += '\n\n';
+      } else if (part.type === 'reasoning-delta') {
+        reasoning.value += part.text;
+      } else if (part.type === 'start-step') {
         enhancedPrompt.value = '';
       } else if (part.type === 'text-delta') {
         enhancedPrompt.value += part.text;
@@ -537,6 +547,15 @@ async function copyEnhanced() {
               {{ originalPrompt || '(Empty prompt)' }}
             </div>
           </div>
+
+          <!-- Reasoning -->
+          <ReasoningBlock
+            v-if="reasoning.trim()"
+            class="shrink-0"
+            :text="reasoning"
+            :active="isReasoning && isStreaming"
+            open-while-active
+          />
 
           <!-- Lookups -->
           <div
