@@ -43,6 +43,7 @@ import { useAiStore } from '../../stores/aiStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import type { ToolInvocation, ToolName } from '@/types/ai';
 import { mossLayoutToDraft } from '@/utils/mossLayout';
+import { diffPrompts } from '@/utils/promptDiff';
 import ReasoningBlock from '@/components/ai/ReasoningBlock.vue';
 import SearchActivityRow from '@/components/ai/SearchActivityRow.vue';
 import AiModelSelector from '@/components/common/AiModelSelector.vue';
@@ -75,6 +76,7 @@ const workflowStore = useWorkflowStore();
 
 const dialogMode = ref<'enhance' | 'edit'>('enhance');
 const editInstruction = ref('');
+const resultView = ref<'diff' | 'text'>('diff');
 const lookups = ref<ToolInvocation[]>([]);
 const reasoning = ref('');
 const isReasoning = ref(false);
@@ -141,6 +143,27 @@ const canRun = computed(
 );
 const canApply = computed(
   () => !!enhancedPrompt.value.trim() && !isStreaming.value && !errorMsg.value
+);
+
+const DIFF_STYLES = {
+  same: { tag: 'span', class: '' },
+  removed: {
+    tag: 'del',
+    class: 'bg-destructive/15 text-destructive mr-1 rounded-xs'
+  },
+  added: {
+    tag: 'ins',
+    class: 'rounded-xs bg-emerald-500/15 text-emerald-500 no-underline'
+  }
+};
+const hasDiff = computed(
+  () => isEditMode.value && !isStreaming.value && !!enhancedPrompt.value.trim()
+);
+const diffParts = computed(() =>
+  hasDiff.value ? diffPrompts(props.originalPrompt, enhancedPrompt.value) : []
+);
+const isUnchanged = computed(
+  () => hasDiff.value && diffParts.value.every((part) => part.kind === 'same')
 );
 
 function stopEnhancement() {
@@ -586,6 +609,38 @@ async function copyEnhanced() {
                 </span>
               </div>
               <div class="flex items-center gap-2">
+                <span
+                  v-if="isUnchanged"
+                  class="text-muted-foreground text-xs font-medium"
+                >
+                  No changes
+                </span>
+                <ToggleGroup
+                  v-else-if="hasDiff"
+                  :model-value="resultView"
+                  type="single"
+                  variant="outline"
+                  aria-label="Result view"
+                  class="border-border bg-muted/60 h-6 rounded-md border p-px"
+                  @update:model-value="
+                    (val) => {
+                      if (val) resultView = val as 'diff' | 'text';
+                    }
+                  "
+                >
+                  <ToggleGroupItem
+                    value="diff"
+                    class="data-[state=on]:bg-background data-[state=on]:text-foreground h-5 px-2 text-xs data-[state=on]:shadow-xs"
+                  >
+                    Diff
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="text"
+                    class="data-[state=on]:bg-background data-[state=on]:text-foreground h-5 px-2 text-xs data-[state=on]:shadow-xs"
+                  >
+                    Text
+                  </ToggleGroupItem>
+                </ToggleGroup>
                 <span class="text-muted-foreground font-mono text-xs">
                   {{ enhancedPrompt.length }} chars
                 </span>
@@ -604,7 +659,19 @@ async function copyEnhanced() {
             </div>
 
             <div
-              v-if="enhancedPrompt"
+              v-if="hasDiff && resultView === 'diff'"
+              class="min-h-0 flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap select-text"
+            >
+              <component
+                :is="DIFF_STYLES[part.kind].tag"
+                v-for="(part, index) in diffParts"
+                :key="index"
+                :class="DIFF_STYLES[part.kind].class"
+                >{{ part.text }}</component
+              >
+            </div>
+            <div
+              v-else-if="enhancedPrompt"
               class="min-h-0 flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap select-text"
             >
               {{ enhancedPrompt

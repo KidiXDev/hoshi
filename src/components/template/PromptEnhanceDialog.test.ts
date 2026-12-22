@@ -278,6 +278,40 @@ describe('prompt enhancer edit mode', () => {
     expect(prepareStep?.({ stepNumber: 3 })).toEqual({ toolChoice: 'none' });
   });
 
+  it('marks what the edit changed and can show the plain result', async () => {
+    ai.streamText.mockImplementationOnce(() => ({
+      fullStream: (async function* () {
+        yield text('1girl, close-up');
+      })(),
+      finishReason: Promise.resolve('stop')
+    }));
+    const { wrapper, button } = await editing('make it a close-up');
+
+    await button('Edit prompt').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('del').text()).toBe('portrait');
+    expect(wrapper.get('ins').text()).toBe('close-up');
+
+    await button('Text').trigger('click');
+    expect(wrapper.find('del').exists()).toBe(false);
+    expect(wrapper.text()).toContain('1girl, close-up');
+  });
+
+  it('says so when the edit changed nothing', async () => {
+    ai.streamText.mockImplementationOnce(() => ({
+      fullStream: (async function* () {
+        yield text('1girl, portrait');
+      })(),
+      finishReason: Promise.resolve('stop')
+    }));
+    const { wrapper, button } = await editing('keep it');
+
+    await button('Edit prompt').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('No changes');
+  });
+
   it('needs an instruction before it can run', async () => {
     const { button } = await editing('   ');
 
