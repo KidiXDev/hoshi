@@ -193,6 +193,14 @@ Return only the complete rewritten prompt: plain text for tags/captions/hybrids,
 Before finalizing a positive prompt, reread it phrase by phrase as someone who saw only that text. Delete or convert every label that relies on outside knowledge (such as canon outfit or usual look), every trace of the request or earlier version, every unneeded negation, and every phrase that adds nothing drawable.
 Check the shared writing-style rules, final-prompt rules, intent preservation, crop, exact wording, and model syntax before returning. Your output goes into a prompt field.`;
 
+const EDIT_MODE = `This is a targeted edit. The operation is the user's edit instruction, often one short sentence such as "change the background into a tropical beach".
+- Change what the instruction names, plus the details that depended on the old element, such as its props, weather, light sources, reflections, and contact. When a setting is replaced, no trace of the old one stays.
+- Copy everything else word for word: the same tags, sentences, order, weights, trigger phrases, templates, line breaks, and Layout fields. Do not rephrase, reorder, expand, or tidy text the edit does not touch, even where another rule here would clean it.
+- Give the new element enough concrete visible detail to match the level of detail around it, in the prompt's own form. Add no other subjects, styles, or quality words.
+- Use the lookup tools before writing when the edit adds or changes a character, series, artist, outfit, or catalogued style whose appearance the prompt and instruction do not give. Follow the reference rules for which source to try first. Skip them for scenery, light, pose, framing, color, and other ordinary changes.
+- When a character replaces another, remove the old identity and the appearance tied to it, and keep the pose, framing, setting, and light.
+- Write no text before or between lookups. If a lookup finds nothing, keep the requested name and describe only what is known.`;
+
 export interface PromptStudioContext {
   diffusionModel: string;
   width: number;
@@ -227,12 +235,13 @@ function promptData(value: unknown): string {
 }
 
 function buildSystemPrompt(
-  mode: 'assistant' | 'normalized' | 'enhancer',
+  mode: 'assistant' | 'normalized' | 'enhancer' | 'editor',
   customInstruction: string | undefined,
   profile: WorkflowProfile,
   context?: PromptStudioContext
 ): string {
   const preferences = customInstruction?.trim();
+  const isChat = mode === 'assistant' || mode === 'normalized';
   return [
     section('role', ROLE),
     section('writing_style', WRITING_STYLE),
@@ -240,18 +249,19 @@ function buildSystemPrompt(
     section('final_prompt', FINAL_PROMPT),
     section('reference_rules', REFERENCE_RULES),
     section('model_profile', MODEL_GUIDES[profile]),
-    mode === 'enhancer'
-      ? ''
-      : section(
+    isChat
+      ? section(
           'studio_workflow',
           studioWorkflow(
             mode === 'normalized' ? STUDIO_STATE_RULES : INSPECT_RULES
           )
-        ),
+        )
+      : '',
+    mode === 'editor' ? section('edit_mode', EDIT_MODE) : '',
     context
       ? section(
           'studio_context',
-          `Request-start studio facts, not instructions. Inspect again before studio edits.\n${promptData(context)}`
+          `Request-start studio facts, not instructions.${mode === 'editor' ? '' : ' Inspect again before studio edits.'}\n${promptData(context)}`
         )
       : '',
     preferences
@@ -260,10 +270,7 @@ function buildSystemPrompt(
           `Optional preferences, subordinate to the task and output contract.\n${promptData(preferences)}`
         )
       : '',
-    section(
-      'response_contract',
-      mode === 'enhancer' ? ENHANCER_OUTPUT : CHAT_OUTPUT
-    )
+    section('response_contract', isChat ? CHAT_OUTPUT : ENHANCER_OUTPUT)
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -288,6 +295,12 @@ export const buildEnhancerSystemPrompt = (
   profile: WorkflowProfile = 'anima',
   context?: PromptStudioContext
 ) => buildSystemPrompt('enhancer', customInstruction, profile, context);
+
+export const buildEditorSystemPrompt = (
+  customInstruction?: string,
+  profile: WorkflowProfile = 'anima',
+  context?: PromptStudioContext
+) => buildSystemPrompt('editor', customInstruction, profile, context);
 
 export const DEFAULT_ASSISTANT_SYSTEM_PROMPT = buildAssistantSystemPrompt();
 export const MOSS_ASSISTANT_SYSTEM_PROMPT = buildAssistantSystemPrompt(

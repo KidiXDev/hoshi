@@ -11,7 +11,7 @@ import {
   Square,
   Wand2
 } from '@lucide/vue';
-import { streamText } from 'ai';
+import { isStepCount, streamText } from 'ai';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -26,6 +26,7 @@ import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
+  buildEditorSystemPrompt,
   buildEnhancerSystemPrompt,
   buildEnhancerUserPrompt,
   buildPromptStudioContext,
@@ -39,9 +40,12 @@ import {
   profileInstructions,
   samplingOptions
 } from '../../services/aiService';
+import { characterResearchTools } from '../../services/characterResearchTools';
 import { useAiStore } from '../../stores/aiStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
+import type { ToolInvocation, ToolName } from '@/types/ai';
 import { mossLayoutToDraft } from '@/utils/mossLayout';
+import SearchActivityRow from '@/components/ai/SearchActivityRow.vue';
 import AiModelSelector from '@/components/common/AiModelSelector.vue';
 import AiReasoningSelector from '@/components/common/AiReasoningSelector.vue';
 
@@ -71,6 +75,9 @@ const emit = defineEmits<{
 const aiStore = useAiStore();
 const workflowStore = useWorkflowStore();
 
+const dialogMode = ref<'enhance' | 'edit'>('enhance');
+const editInstruction = ref('');
+const lookups = ref<ToolInvocation[]>([]);
 const selectedStyle = ref<string>('refine');
 const styleContext = ref('');
 const customInstruction = ref('');
@@ -100,10 +107,15 @@ function selectValidStyle(reset = false) {
   }
 }
 
-watch(currentPresets, () => {
-  stopEnhancement();
+function clearResult() {
   enhancedPrompt.value = '';
   errorMsg.value = '';
+  lookups.value = [];
+}
+
+watch(currentPresets, () => {
+  stopEnhancement();
+  clearResult();
   selectValidStyle();
 });
 
@@ -111,8 +123,7 @@ watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
-      enhancedPrompt.value = '';
-      errorMsg.value = '';
+      clearResult();
       copied.value = false;
       selectValidStyle(props.target === 'positive');
     } else {
@@ -122,11 +133,14 @@ watch(
 );
 
 const enhancer = computed(() => aiStore.taskTarget('enhancer'));
+const isEditMode = computed(() => dialogMode.value === 'edit');
 const isCustomMode = computed(() => selectedStyle.value === 'custom');
 const canRun = computed(
   () =>
     !isStreaming.value &&
-    (!isCustomMode.value || !!customInstruction.value.trim())
+    (isEditMode.value
+      ? !!editInstruction.value.trim()
+      : !isCustomMode.value || !!customInstruction.value.trim())
 );
 const canApply = computed(
   () => !!enhancedPrompt.value.trim() && !isStreaming.value && !errorMsg.value
@@ -139,10 +153,17 @@ function stopEnhancement() {
   }
   if (isStreaming.value)
     errorMsg.value = 'Enhancement stopped. Run it again before applying.';
+  rejectOpenLookups();
   isStreaming.value = false;
 }
 
 onBeforeUnmount(stopEnhancement);
+
+function rejectOpenLookups() {
+  for (const lookup of lookups.value) {
+    if (lookup.result === undefined) lookup.state = 'rejected';
+  }
+}
 
 async function runEnhance() {
   if (!canRun.value) return;
@@ -152,8 +173,7 @@ async function runEnhance() {
     return;
   }
 
-  errorMsg.value = '';
-  enhancedPrompt.value = '';
+  clearResult();
   isStreaming.value = true;
   const controller = new AbortController();
   abortController = controller;
@@ -162,15 +182,13 @@ async function runEnhance() {
   const presets = currentPresets.value;
   const activePreset =
     presets.find((p) => p.id === selectedStyle.value) || presets[0];
-  const styleInstruction = isCustomMode.value
-    ? customInstruction.value.trim()
-    : activePreset.instruction;
-  if (!styleInstruction) {
-    errorMsg.value = 'Enter an instruction for Custom mode.';
-    isStreaming.value = false;
-    abortController = null;
-    return;
-  }
+  const isEdit = isEditMode.value;
+  const usesPreset = !isEdit && !isCustomMode.value;
+  const operation = isEdit
+    ? editInstruction.value
+    : usesPreset
+      ? activePreset.instruction
+      : customInstruction.value;
 
   const sceneLayout =
     !isPositive && workflowStore.profile === 'moss'
@@ -179,21 +197,34 @@ async function runEnhance() {
   const userPrompt = buildEnhancerUserPrompt(
     isPositive,
     props.originalPrompt,
-    styleInstruction,
-    isCustomMode.value ? undefined : customInstruction.value,
-    isCustomMode.value ? undefined : styleContext.value,
+    operation,
+    usesPreset ? customInstruction.value : undefined,
+    usesPreset ? styleContext.value : undefined,
     sceneLayout ? JSON.stringify(sceneLayout) : workflowStore.positivePrompt
   );
+
+  const buildSystemPrompt = isEdit
+    ? buildEditorSystemPrompt
+    : buildEnhancerSystemPrompt;
+  const maxSteps = Math.max(2, aiStore.config.maxToolSteps);
 
   try {
     const result = streamText({
       model: getLanguageModel(profile, modelId, modelInfo),
-      system: buildEnhancerSystemPrompt(
+      system: buildSystemPrompt(
         profileInstructions(aiStore.config, workflowStore.profile).enhancer,
         workflowStore.profile,
         buildPromptStudioContext(workflowStore)
       ),
       prompt: userPrompt,
+      ...(isEdit
+        ? {
+            tools: characterResearchTools,
+            stopWhen: isStepCount(maxSteps),
+            prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+              stepNumber === maxSteps - 1 ? { toolChoice: 'none' as const } : {}
+          }
+        : {}),
       ...samplingOptions(profile),
       abortSignal: controller.signal,
       onError: ({ error }) => {
@@ -202,9 +233,25 @@ async function runEnhance() {
       }
     });
 
-    for await (const chunk of result.textStream) {
+    for await (const part of result.fullStream) {
       if (controller.signal.aborted) return;
-      enhancedPrompt.value += chunk;
+      if (part.type === 'start-step') {
+        enhancedPrompt.value = '';
+      } else if (part.type === 'text-delta') {
+        enhancedPrompt.value += part.text;
+      } else if (part.type === 'tool-call') {
+        lookups.value.push({
+          id: part.toolCallId,
+          name: part.toolName as ToolName,
+          args: part.input as Record<string, unknown>,
+          state: 'pending',
+          timestamp: Date.now()
+        });
+      } else if (part.type === 'tool-result' || part.type === 'tool-error') {
+        const lookup = lookups.value.find(({ id }) => id === part.toolCallId);
+        if (lookup && part.type === 'tool-result') lookup.result = part.output;
+        else if (lookup) lookup.state = 'rejected';
+      }
     }
     const finishReason = await result.finishReason;
     if (controller.signal.aborted) return;
@@ -216,6 +263,7 @@ async function runEnhance() {
     errorMsg.value = err instanceof Error ? err.message : String(err);
   } finally {
     if (abortController === controller) {
+      rejectOpenLookups();
       isStreaming.value = false;
       abortController = null;
     }
@@ -314,8 +362,53 @@ async function copyEnhanced() {
         >
           <ScrollArea class="min-h-0 flex-1">
             <div class="flex flex-col gap-4 p-4">
+              <!-- Mode -->
+              <ToggleGroup
+                :model-value="dialogMode"
+                type="single"
+                variant="outline"
+                aria-label="Enhancer mode"
+                :disabled="isStreaming"
+                class="border-border bg-muted/60 h-8 w-full rounded-md border p-0.5"
+                @update:model-value="
+                  (val) => {
+                    if (val) dialogMode = val as 'enhance' | 'edit';
+                  }
+                "
+              >
+                <ToggleGroupItem
+                  value="enhance"
+                  class="data-[state=on]:bg-background data-[state=on]:text-foreground h-7 flex-1 px-2.5 text-xs data-[state=on]:shadow-xs"
+                >
+                  Enhance
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="edit"
+                  class="data-[state=on]:bg-background data-[state=on]:text-foreground h-7 flex-1 px-2.5 text-xs data-[state=on]:shadow-xs"
+                >
+                  Edit
+                </ToggleGroupItem>
+              </ToggleGroup>
+
+              <div v-if="isEditMode" class="flex flex-col gap-1.5">
+                <Label
+                  for="enhancer-edit-instruction"
+                  class="text-muted-foreground text-xs font-bold tracking-wider uppercase"
+                >
+                  Edit instruction
+                </Label>
+                <Textarea
+                  id="enhancer-edit-instruction"
+                  v-model="editInstruction"
+                  placeholder="Change the background into a tropical beach"
+                  rows="4"
+                  class="bg-background/80 max-h-60 min-h-24 resize-y"
+                  @keydown.ctrl.enter.prevent="runEnhance"
+                />
+              </div>
+
               <!-- Presets -->
-              <div class="flex flex-col gap-1.5">
+              <div v-if="!isEditMode" class="flex flex-col gap-1.5">
                 <Label
                   class="text-muted-foreground text-xs font-bold tracking-wider uppercase"
                 >
@@ -371,7 +464,7 @@ async function copyEnhanced() {
               </div>
 
               <!-- Inputs -->
-              <div class="flex flex-col gap-3">
+              <div v-if="!isEditMode" class="flex flex-col gap-3">
                 <div v-if="!isCustomMode" class="flex flex-col gap-1.5">
                   <Label
                     class="text-muted-foreground text-xs font-bold tracking-wider uppercase"
@@ -440,7 +533,12 @@ async function copyEnhanced() {
             >
               <Loader2 v-if="isStreaming" class="h-3.5 w-3.5 animate-spin" />
               <Sparkles v-else class="h-3.5 w-3.5" />
-              {{ isStreaming ? 'Enhancing...' : 'Enhance prompt' }}
+              <template v-if="isEditMode">
+                {{ isStreaming ? 'Editing...' : 'Edit prompt' }}
+              </template>
+              <template v-else>
+                {{ isStreaming ? 'Enhancing...' : 'Enhance prompt' }}
+              </template>
             </Button>
           </div>
         </div>
@@ -477,6 +575,18 @@ async function copyEnhanced() {
             </div>
           </div>
 
+          <!-- Lookups -->
+          <div
+            v-if="lookups.length > 0"
+            class="flex max-h-[25%] shrink-0 flex-col gap-1.5 overflow-y-auto"
+          >
+            <SearchActivityRow
+              v-for="lookup in lookups"
+              :key="lookup.id"
+              :invocation="lookup"
+            />
+          </div>
+
           <!-- Enhanced -->
           <div
             class="border-border bg-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border"
@@ -490,7 +600,7 @@ async function copyEnhanced() {
                 <span
                   class="text-primary text-xs font-bold tracking-wider uppercase"
                 >
-                  Enhanced
+                  {{ isEditMode ? 'Edited' : 'Enhanced' }}
                 </span>
               </div>
               <div class="flex items-center gap-2">
@@ -537,7 +647,7 @@ async function copyEnhanced() {
               <span class="text-foreground text-xs font-semibold">
                 {{ isStreaming ? 'Generating...' : 'Nothing generated yet' }}
               </span>
-              <p v-if="!isStreaming" class="max-w-xs text-xs">
+              <p v-if="!isStreaming && !isEditMode" class="max-w-xs text-xs">
                 Pick a style on the left and press
                 <span class="text-foreground font-medium">Enhance prompt</span>.
               </p>
@@ -576,6 +686,7 @@ async function copyEnhanced() {
             Close
           </Button>
           <Button
+            v-if="!isEditMode"
             type="button"
             variant="outline"
             size="sm"

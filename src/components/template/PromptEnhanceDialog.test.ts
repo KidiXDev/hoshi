@@ -14,12 +14,21 @@ interface EnhanceCall {
   system: string;
   prompt: string;
   abortSignal: AbortSignal;
+  tools?: Record<string, unknown>;
+  prepareStep?: (step: { stepNumber: number }) => { toolChoice?: string };
 }
+
+type StreamPart = { type: string } & Record<string, unknown>;
+
+const text = (value: string): StreamPart => ({
+  type: 'text-delta',
+  text: value
+});
 
 const ai = vi.hoisted(() => ({
   streamText: vi.fn<
     (options: EnhanceCall) => {
-      textStream: AsyncIterable<string>;
+      fullStream: AsyncIterable<StreamPart>;
       finishReason: Promise<'stop' | 'length'>;
     }
   >()
@@ -52,8 +61,8 @@ enableAutoUnmount(afterEach);
 beforeEach(() => {
   setActivePinia(createPinia());
   ai.streamText.mockImplementation(() => ({
-    textStream: (async function* () {
-      yield 'refined';
+    fullStream: (async function* () {
+      yield text('refined');
     })(),
     finishReason: Promise.resolve('stop')
   }));
@@ -157,8 +166,8 @@ describe('prompt enhancer request flow', () => {
 
   it('prevents applying a truncated response', async () => {
     ai.streamText.mockImplementation(() => ({
-      textStream: (async function* () {
-        yield 'unfinished';
+      fullStream: (async function* () {
+        yield text('unfinished');
       })(),
       finishReason: Promise.resolve('length')
     }));
@@ -173,8 +182,8 @@ describe('prompt enhancer request flow', () => {
 
   it('prevents applying partial output after a stream failure', async () => {
     ai.streamText.mockImplementationOnce(() => ({
-      textStream: (async function* () {
-        yield 'unfinished';
+      fullStream: (async function* () {
+        yield text('unfinished');
         throw new Error('Connection lost');
       })(),
       finishReason: Promise.resolve('stop')
@@ -190,8 +199,8 @@ describe('prompt enhancer request flow', () => {
   it('discards an old stream after switching model profiles', async () => {
     const oldChunk = deferred<string>();
     ai.streamText.mockImplementationOnce(() => ({
-      textStream: (async function* () {
-        yield await oldChunk.promise;
+      fullStream: (async function* () {
+        yield text(await oldChunk.promise);
       })(),
       finishReason: Promise.resolve('stop')
     }));
@@ -206,5 +215,93 @@ describe('prompt enhancer request flow', () => {
     expect(signal.aborted).toBe(true);
     expect(wrapper.text()).not.toContain('stale Anima result');
     expect(button('Replace positive').attributes('disabled')).toBeDefined();
+  });
+});
+
+async function editing(instruction: string) {
+  const dialog = await editor();
+  await dialog.button('Edit').trigger('click');
+  await dialog.wrapper.get('#enhancer-edit-instruction').setValue(instruction);
+  return dialog;
+}
+
+describe('prompt enhancer edit mode', () => {
+  it('sends the instruction as the operation with the character lookup tools', async () => {
+    const { button } = await editing('change the background to a beach');
+
+    await button('Edit prompt').trigger('click');
+    await flushPromises();
+
+    const call = lastEnhanceCall();
+    expect(JSON.parse(call.prompt)).toEqual({
+      target: 'positive',
+      current_prompt: '1girl, portrait',
+      operation: 'change the background to a beach'
+    });
+    expect(call.system).toContain('<edit_mode>');
+    expect(Object.keys(call.tools ?? {})).toEqual(
+      expect.arrayContaining(['search_character_library', 'search_animadex'])
+    );
+    expect(call.tools).not.toHaveProperty('inject_positive_prompt');
+  });
+
+  it('makes the model write the prompt on its last allowed step', async () => {
+    const { store, button } = await editing('make her Hatsune Miku');
+    store.config.maxToolSteps = 4;
+
+    await button('Edit prompt').trigger('click');
+
+    const { prepareStep } = lastEnhanceCall();
+    expect(prepareStep?.({ stepNumber: 2 })).toEqual({});
+    expect(prepareStep?.({ stepNumber: 3 })).toEqual({ toolChoice: 'none' });
+  });
+
+  it('needs an instruction before it can run', async () => {
+    const { button } = await editing('   ');
+
+    expect(button('Edit prompt').attributes('disabled')).toBeDefined();
+  });
+
+  it('lists the lookups and keeps only the text written after them', async () => {
+    ai.streamText.mockImplementationOnce(() => ({
+      fullStream: (async function* () {
+        yield { type: 'start-step' };
+        yield text('Let me look her up.');
+        yield {
+          type: 'tool-call',
+          toolCallId: 'lookup',
+          toolName: 'search_character_data',
+          input: { query: 'miku' }
+        };
+        yield {
+          type: 'tool-result',
+          toolCallId: 'lookup',
+          output: { found: true, matches: [{ name: 'hatsune_miku' }] }
+        };
+        yield { type: 'start-step' };
+        yield text('hatsune miku, portrait');
+      })(),
+      finishReason: Promise.resolve('stop')
+    }));
+    const { wrapper, button } = await editing('make her Hatsune Miku');
+
+    await button('Edit prompt').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Searched Character Data');
+    expect(wrapper.text()).toContain('hatsune miku, portrait');
+    expect(wrapper.text()).not.toContain('Let me look her up.');
+    expect(button('Replace positive').attributes('disabled')).toBeUndefined();
+  });
+
+  it('keeps lookup tools out of the enhance request', async () => {
+    const { button } = await editor();
+
+    await button('Enhance prompt').trigger('click');
+    await flushPromises();
+
+    const call = lastEnhanceCall();
+    expect(call).not.toHaveProperty('tools');
+    expect(call.system).not.toContain('<edit_mode>');
   });
 });
