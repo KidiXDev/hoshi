@@ -21,11 +21,7 @@ import StudioLayout from '@/components/layout/StudioLayout.vue';
 import { useScrollMemory } from '@/composables/useScrollMemory';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  CHARACTER_FIELD,
-  rebuildPercent,
-  type CharacterField
-} from '@/services/characterData';
+import { rebuildPercent } from '@/services/characterData';
 import { wikiPath } from '@/services/danbooruWiki';
 import { useCharacterHelperStore } from '@/stores/characterHelperStore';
 
@@ -52,15 +48,6 @@ const router = useRouter();
 const store = useCharacterHelperStore();
 const saveDialogOpen = shallowRef(false);
 useScrollMemory('character-helper', useTemplateRef('fieldsScroll'));
-
-const groups = computed(() => {
-  const out = new Map<string, CharacterField[]>();
-  for (const field of store.fieldDefs) {
-    if (field.id === CHARACTER_FIELD) continue;
-    out.set(field.group, [...(out.get(field.group) ?? []), field]);
-  }
-  return [...out];
-});
 
 const rebuildStatusText = computed(() => {
   const progress = store.rebuildProgress;
@@ -215,7 +202,7 @@ onMounted(() => store.run(store.load));
               class="grid grid-cols-[2rem_6rem_minmax(0,1fr)_2rem_4.5rem_2rem] gap-x-1 px-3"
             >
               <CharacterFieldGroup
-                v-for="[group, defs] in groups"
+                v-for="[group, defs] in store.fieldGroups"
                 :key="group"
                 :group="group"
                 :fields="defs"

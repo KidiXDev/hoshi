@@ -57,7 +57,9 @@ function hydrateFromStore() {
   series.value = seriesRaw ? titleCase(seriesRaw) : '';
 
   const nonCharacterFields = Object.fromEntries(
-    Object.entries(store.fields).filter(([key]) => key !== CHARACTER_FIELD)
+    Object.entries(store.includedFields).filter(
+      ([key]) => key !== CHARACTER_FIELD
+    )
   );
   const additionalTags = formatCharacterTags(nonCharacterFields, format);
   tagsText.value = additionalTags.join(', ');

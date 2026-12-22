@@ -70,11 +70,11 @@ vi.mock(import('../services/appStorage'), () => ({
   deleteAppData: vi.fn(async () => {})
 }));
 
-const field = (id: string, count = 2): CharacterField => ({
+const field = (id: string, count = 2, group = 'looks'): CharacterField => ({
   id,
   label: id,
   count,
-  group: 'looks'
+  group
 });
 
 const datasetStatus = (installed: boolean): CharacterDatasetStatus => ({
@@ -271,6 +271,51 @@ describe('useCharacterHelperStore', () => {
     expect(signal?.aborted).toBe(true);
     expect(store.converting).toBe(false);
     expect(store.naturalPrompt).toBe('');
+  });
+
+  it('leaves a dropped group out of the prompt until it is included again', async () => {
+    vi.mocked(getCharacterFields).mockResolvedValue([
+      field('character', 1, 'who'),
+      field('subject', 2, 'who'),
+      field('hair', 3),
+      field('pose', 2, 'scene')
+    ]);
+    const store = useCharacterHelperStore();
+    await store.load();
+    store.setField('character', ['saber']);
+    store.setField('subject', ['1girl']);
+    store.setField('hair', ['blonde_hair']);
+    store.setField('pose', ['sitting']);
+
+    store.includedGroups = ['looks'];
+    const reduced = store.prompt;
+    store.includedGroups = ['who', 'looks', 'scene'];
+
+    expect(reduced).toBe('saber, blonde hair');
+    expect(store.prompt).toBe('1girl, saber, blonde hair, sitting');
+  });
+
+  it('keeps a dropped group out of rolled tags and conversions', async () => {
+    vi.mocked(getCharacterFields).mockResolvedValue([
+      field('hair', 3),
+      field('pose', 2, 'scene')
+    ]);
+    vi.mocked(randomizeCharacterFields).mockResolvedValue({
+      hair: ['long_hair'],
+      pose: ['sitting']
+    });
+    vi.mocked(convertTagsToNatural).mockResolvedValue('Long hair.');
+    const store = useCharacterHelperStore();
+    await store.load();
+    store.includedGroups = ['looks'];
+
+    await store.roll();
+    await store.convertToNatural();
+
+    expect(store.prompt).toBe('long hair');
+    expect(vi.mocked(convertTagsToNatural).mock.lastCall?.[1]).toBe(
+      '{"hair":["long hair"]}'
+    );
   });
 
   it('reloads the fields after a dataset rebuild and keeps edited tags', async () => {

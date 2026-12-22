@@ -14,6 +14,7 @@ import {
   AccordionTrigger
 } from '@/components/ui/accordion';
 import { Button } from '@/components/ui/button';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { displayTag } from '@/services/characterData';
 import { useCharacterHelperStore } from '@/stores/characterHelperStore';
 
@@ -62,6 +63,28 @@ watch(open, (value) => {
               </Button>
             </template>
           </CharacterRollControls>
+          <div
+            v-if="store.fieldGroups.length > 0"
+            class="flex flex-wrap items-center justify-between gap-2"
+          >
+            <span class="text-xs font-medium">Include</span>
+            <ToggleGroup
+              v-model="store.includedGroups"
+              type="multiple"
+              :spacing="1"
+              aria-label="Include"
+            >
+              <ToggleGroupItem
+                v-for="[group, defs] in store.fieldGroups"
+                :key="group"
+                :value="group"
+                :title="defs.map((field) => field.label).join(', ')"
+                class="data-[state=on]:bg-primary/15 data-[state=on]:text-primary data-[state=off]:text-muted-foreground h-7 px-2.5 text-xs capitalize data-[state=off]:line-through"
+              >
+                {{ group }}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </div>
           <div
             v-if="store.prompt"
             class="border-border flex flex-col gap-2.5 border-t pt-3"

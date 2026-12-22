@@ -85,8 +85,38 @@ export const useCharacterHelperStore = defineStore('character-helper', () => {
     fieldIds.value.filter((id) => !locks.value.includes(id))
   );
   const character = computed(() => fields.value[CHARACTER_FIELD]?.[0] ?? '');
+  const fieldGroups = computed(() => {
+    const groups = new Map<string, CharacterField[]>();
+    for (const field of fieldDefs.value) {
+      if (field.id === CHARACTER_FIELD) continue;
+      groups.set(field.group, [...(groups.get(field.group) ?? []), field]);
+    }
+    return [...groups];
+  });
+  const droppedGroups = ref<string[]>([]);
+  const includedGroups = computed({
+    get: () =>
+      fieldGroups.value
+        .map(([group]) => group)
+        .filter((group) => !droppedGroups.value.includes(group)),
+    set: (included: string[]) => {
+      droppedGroups.value = fieldGroups.value
+        .map(([group]) => group)
+        .filter((group) => !included.includes(group));
+    }
+  });
+  const includedFields = computed<FieldTags>(() => {
+    const dropped = new Set(
+      fieldGroups.value
+        .filter(([group]) => droppedGroups.value.includes(group))
+        .flatMap(([, defs]) => defs.map((f) => f.id))
+    );
+    return Object.fromEntries(
+      Object.entries(fields.value).filter(([id]) => !dropped.has(id))
+    );
+  });
   const tags = computed(() =>
-    formatCharacterTags(fields.value, {
+    formatCharacterTags(includedFields.value, {
       spaces: spaces.value,
       escape: escape.value
     })
@@ -98,7 +128,7 @@ export const useCharacterHelperStore = defineStore('character-helper', () => {
   const naturalSource = computed(() =>
     JSON.stringify(
       Object.fromEntries(
-        Object.entries(fields.value)
+        Object.entries(includedFields.value)
           .filter(([, list]) => list.length > 0)
           .map(([id, list]) => [
             id,
@@ -436,6 +466,9 @@ export const useCharacterHelperStore = defineStore('character-helper', () => {
     fieldIds,
     unlockedIds,
     character,
+    fieldGroups,
+    includedGroups,
+    includedFields,
     tags,
     prompt,
     outputMode,

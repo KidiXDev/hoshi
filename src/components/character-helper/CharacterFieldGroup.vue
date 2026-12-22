@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Dices, Eraser } from '@lucide/vue';
+import { Dices, Eraser, Plus } from '@lucide/vue';
 import CharacterFieldRow from '@/components/character-helper/CharacterFieldRow.vue';
 import CharacterLockToggle from '@/components/character-helper/CharacterLockToggle.vue';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ const props = defineProps<{
 const store = useCharacterHelperStore();
 
 const groupIds = computed(() => props.fields.map((f) => f.id));
+const dropped = computed(() => !store.includedGroups.includes(props.group));
 const allLocked = computed(() =>
   groupIds.value.every((id) => store.isLocked(id))
 );
@@ -40,9 +41,18 @@ function updateCount(id: string, value: number) {
         :label="`all ${props.group} fields`"
         @toggle="store.setGroupLock(groupIds, !allLocked)"
       />
-      <h2 class="col-span-2 text-sm font-semibold capitalize">
-        {{ props.group }}
-      </h2>
+      <div class="col-span-2 flex items-center gap-2">
+        <h2 class="text-sm font-semibold capitalize">{{ props.group }}</h2>
+        <Button
+          v-if="dropped"
+          variant="outline"
+          size="xs"
+          :title="`Include ${props.group} in the prompt`"
+          @click="store.includedGroups = [...store.includedGroups, props.group]"
+        >
+          <Plus /> Not in prompt
+        </Button>
+      </div>
       <Button
         variant="ghost"
         size="iconSm"
@@ -68,6 +78,7 @@ function updateCount(id: string, value: number) {
     <CharacterFieldRow
       v-for="field in props.fields"
       :key="field.id"
+      :class="{ 'opacity-50': dropped }"
       :field="field"
       :tags="store.fields[field.id] ?? []"
       :locked="store.isLocked(field.id)"
