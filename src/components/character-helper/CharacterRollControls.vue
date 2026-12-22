@@ -20,7 +20,7 @@ function pickCharacter(item: CharacterSuggestion) {
 <template>
   <div class="@container">
     <div
-      class="grid gap-3 @4xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] @4xl:gap-5"
+      class="grid grid-cols-1 gap-3 @4xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] @4xl:gap-5"
     >
       <div class="flex min-w-0 flex-col gap-1">
         <div class="flex h-6 items-center justify-between gap-2">
@@ -68,7 +68,7 @@ function pickCharacter(item: CharacterSuggestion) {
         />
       </div>
 
-      <div class="flex items-center gap-2 @4xl:items-start @4xl:pt-7">
+      <div class="flex flex-wrap items-center gap-2 @4xl:items-start @4xl:pt-7">
         <Button
           size="sm"
           variant="outline"
