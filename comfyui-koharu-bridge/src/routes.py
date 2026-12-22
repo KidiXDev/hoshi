@@ -18,6 +18,7 @@ from .models import (
     get_schedulers_list,
 )
 from .previews import find_model_preview, get_or_create_thumbnail
+from .tokens import PROFILES, count_tokens
 
 logger = logging.getLogger("Koharu-Bridge")
 
@@ -184,6 +185,35 @@ async def refresh_handler(request):
             }
         )
     except Exception as e:
+        return json_response({"success": False, "error": str(e)}, status=500)
+
+
+@routes.post("/koharu/tokens")
+async def tokens_handler(request):
+    """
+    Returns how many tokens each text takes in the profile's text encoder.
+    """
+    try:
+        body = await request.json()
+        profile, texts = body["profile"], body["texts"]
+        valid = (
+            profile in PROFILES
+            and isinstance(texts, list)
+            and all(isinstance(text, str) for text in texts)
+        )
+    except (ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        return json_response(
+            {"success": False, "error": "Expected a profile and a list of texts"},
+            status=400,
+        )
+
+    try:
+        counts = await asyncio.to_thread(count_tokens, profile, texts)
+        return json_response({"success": True, "counts": counts})
+    except Exception as e:
+        logger.error(f"Error counting tokens: {e}")
         return json_response({"success": False, "error": str(e)}, status=500)
 
 

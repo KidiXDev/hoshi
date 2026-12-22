@@ -6,6 +6,7 @@ The launcher injects the bridge into ComfyUI, which supplies its runtime depende
 - `__init__.py` is the custom node entry point.
 - `src/routes.py` registers the HTTP endpoints and origin guard.
 - `src/models.py` discovers models, samplers, and schedulers.
+- `src/tokens.py` counts prompt tokens with the tokenizer of the selected model profile.
 - `src/previews.py` finds model artwork and caches thumbnails.
 - `src/nodes.py` holds the sampler (variation seed, progressive resolution), scaling and save nodes.
 - `src/mg_cache.py` and `src/mg_calibration.py` implement MG-Cache; calibrations are stored in ComfyUI's `user/koharu/mg_cache/`.
@@ -21,8 +22,9 @@ uv run ruff format .
 uv run ruff format --check .
 ```
 
-Run the accelerator self-check with ComfyUI's Python, passing the ComfyUI folder.
+Run the self-checks with ComfyUI's Python, passing the ComfyUI folder.
 
 ```sh
 python tests/test_accelerators.py path/to/ComfyUI
+python tests/test_tokens.py path/to/ComfyUI
 ```

@@ -90,7 +90,7 @@ Generated graphs use only core nodes, the external packs listed in the README, a
 - `src/accelerators.py`: the MOSS-only `KoharuMGCache`, `KoharuMGCacheCalibrate`, `KoharuGuidanceInterval` and `KoharuMossTextEmbedderCache`. They are registered only when ComfyUI ships MOSS Image, and applied to the main sampler's model only.
 - `src/moss_booster.py`: `KoharuMossBooster`, LoRA baking + INT8 attention, placed right after the LoRA chain so every pass uses it.
 
-The bridge also adds `/koharu/models`, `/koharu/system`, `/koharu/health`, `/koharu/refresh`, `/koharu/shutdown`, `/koharu/model_preview`, plus an origin-guard middleware: Rust launches ComfyUI with `--enable-cors-header=<app origin>`, and the bridge rejects requests whose `Origin` is neither that origin nor ComfyUI itself. `workspace.js` runs inside the embedded ComfyUI iframe and bridges `postMessage` to `src/composables/useComfyUiWorkspace.ts` (allowed parent origins are hard-coded there).
+The bridge also adds `/koharu/models`, `/koharu/system`, `/koharu/health`, `/koharu/refresh`, `/koharu/shutdown`, `/koharu/model_preview`, `/koharu/tokens` (exact prompt token counts from the profile's own tokenizer, `src/tokens.py`), plus an origin-guard middleware: Rust launches ComfyUI with `--enable-cors-header=<app origin>`, and the bridge rejects requests whose `Origin` is neither that origin nor ComfyUI itself. `workspace.js` runs inside the embedded ComfyUI iframe and bridges `postMessage` to `src/composables/useComfyUiWorkspace.ts` (allowed parent origins are hard-coded there).
 
 ### Frontend layout
 

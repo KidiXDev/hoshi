@@ -52,6 +52,10 @@ const BRIDGE_FILES: &[(&str, &str)] = &[
         include_str!("../../comfyui-koharu-bridge/src/routes.py"),
     ),
     (
+        "src/tokens.py",
+        include_str!("../../comfyui-koharu-bridge/src/tokens.py"),
+    ),
+    (
         "web/workspace.js",
         include_str!("../../comfyui-koharu-bridge/web/workspace.js"),
     ),
